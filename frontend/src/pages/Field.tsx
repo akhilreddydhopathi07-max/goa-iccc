@@ -20,7 +20,7 @@ function App() {
   if (!data) return <Spinner />
   const emp = data.employee
   return (
-    <div className="min-h-full bg-cream flex flex-col">
+    <div className="min-h-[100dvh] bg-cream flex flex-col">
       <div className="bg-gradient-to-r from-fire-700 to-fire-500 text-white px-4 pt-4 pb-5 rounded-b-3xl">
         <div className="flex items-center gap-2">
           <div className="bg-white rounded-xl p-1"><Emblem size={28} /></div>
@@ -112,7 +112,7 @@ function LeaveForm({ leave, onDone }: { leave: any[]; onDone: () => void }) {
 
 export default function Field({ mobileOnly }: { mobileOnly?: boolean }) {
   const { user } = useAuth()
-  if (mobileOnly) return <div className="max-w-md mx-auto min-h-screen shadow-card"><App /></div>
+  if (mobileOnly) return <div className="max-w-md mx-auto shadow-card"><App /></div>
   return (
     <div>
       <PageHeader module="M6 · Field Mobile Applications" title="Field App" subtitle={`Preview of the crew and officer mobile app for ${user?.station_name || 'your station'}. Crew members who sign in on a phone see this app directly.`} />
