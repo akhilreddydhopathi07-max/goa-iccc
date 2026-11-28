@@ -1,0 +1,16 @@
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+SQLAlchemy==2.1.9
+psycopg[binary]==3.3.9
+pydantic==2.13.5
+pydantic-settings==2.16.3
+python-jose[cryptography]==3.5.0
+bcrypt==5.0.0
+python-multipart==0.0.32
+pyotp==2.12.2
+anthropic==2.14.0
+openai==3.60.0
+httpx==0.29.0
+numpy==2.5.3
+scikit-learn==1.9.1
+pymupdf==2.2
