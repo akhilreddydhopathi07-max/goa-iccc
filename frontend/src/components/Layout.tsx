@@ -1,10 +1,11 @@
 import clsx from 'clsx'
-import { Bell, Brain, Building2, Database, FileSearch, Flame, LayoutDashboard, LogOut, Mic, Server, Smartphone, Truck, Users } from 'lucide-react'
+import { Bell, BookOpen, Brain, Building2, Database, FileSearch, Flame, LayoutDashboard, LogOut, Mic, Server, Smartphone, Truck, Users } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink } from 'react-router-dom'
 import { api } from '../lib/api'
 import { can, useAuth } from '../lib/auth'
 import { LANGS, useT, type Lang } from '../lib/i18n'
+import { useMode } from '../lib/mode'
 import { ago } from './ui'
 
 const NAV = [
@@ -23,7 +24,7 @@ const NAV = [
     { to: '/noc', key: 'nav_noc', icon: FileSearch, m: 'M8' },
     { to: '/risk', key: 'nav_risk', icon: Brain, m: 'M9' },
   ] },
-  { sec: 'sec_platform', items: [{ to: '/admin', key: 'nav_admin', icon: Server, m: 'M1' }] },
+  { sec: 'sec_platform', items: [{ to: '/admin', key: 'nav_admin', icon: Server, m: 'M1' }, { to: '/help', key: 'nav_help', icon: BookOpen, m: '*' }] },
 ]
 
 export function Emblem({ size = 40 }: { size?: number }) {
@@ -33,6 +34,7 @@ export function Emblem({ size = 40 }: { size?: number }) {
 export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth()
   const { t, lang, setLang } = useT()
+  const { mode, setMode } = useMode()
   const [notes, setNotes] = useState<any[]>([])
   const [open, setOpen] = useState(false)
   useEffect(() => {
@@ -50,13 +52,13 @@ export default function Layout({ children }: { children: ReactNode }) {
         <div className="flex items-center gap-3 px-5 py-4">
           <Emblem />
           <div className="leading-tight">
-            <div className="font-extrabold text-fire-700 text-lg">{t('app_title')}</div>
+            <div className="font-extrabold text-fire-700 text-lg flex items-center gap-1.5">{t('app_title')}<span className="chip bg-navy-600 text-white !text-[10px]">V2</span></div>
             <div className="text-[11px] text-navy-500 font-medium">{t('dept')}</div>
           </div>
         </div>
         <nav className="flex-1 overflow-y-auto px-3 pb-4">
           {NAV.map((s) => {
-            const items = s.items.filter((i) => can(user, i.m))
+            const items = s.items.filter((i) => i.m === '*' || can(user, i.m))
             if (!items.length) return null
             return (
               <div key={s.sec} className="mt-4">
@@ -67,7 +69,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                       isActive ? 'bg-fire-50 text-fire-700 ring-1 ring-fire-100' : 'text-navy-600 hover:bg-navy-50')}>
                     <i.icon size={18} />
                     <span className="flex-1">{t(i.key)}</span>
-                    <span className="text-[10px] text-navy-300 font-bold">{i.m}</span>
+                    <span className="text-[10px] text-navy-300 font-bold">{i.m === '*' ? '' : i.m}</span>
                   </NavLink>
                 ))}
               </div>
@@ -87,6 +89,13 @@ export default function Layout({ children }: { children: ReactNode }) {
             <span className="chip bg-saffron-100 text-saffron-700 ml-2">{t('synthetic')}</span>
           </div>
           <div className="flex items-center gap-3">
+            <div className="flex bg-navy-50 rounded-xl p-0.5 text-xs font-semibold" title="Simple: plain language. Detailed: all technical information.">
+              {(['simple', 'detailed'] as const).map((m) => (
+                <button key={m} onClick={() => setMode(m)} className={clsx('px-3 py-1 rounded-lg', mode === m ? 'bg-white text-fire-700 shadow-sm' : 'text-navy-500')}>
+                  {m === 'simple' ? t('simple_view') : t('detailed_view')}
+                </button>
+              ))}
+            </div>
             <select value={lang} onChange={(e) => { setLang(e.target.value as Lang); api.patch('/auth/me', { language: e.target.value }).catch(() => {}) }}
               className="input !w-auto !py-1 text-xs">
               {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}

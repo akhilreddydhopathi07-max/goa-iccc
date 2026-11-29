@@ -12,7 +12,7 @@ from ..ai.llm import ai_enabled
 from ..ai.stt import stt_enabled
 from ..config import get_settings
 from ..db import get_db
-from ..models import AuditLog, BackupJob, Integration, IntegrationLog, Notification, Station, User, Zone
+from ..models import AiRun, AuditLog, BackupJob, Integration, IntegrationLog, Notification, Station, User, Zone
 from ..security import ROLES, audit, current_user, hash_password, require_module
 from ..util import ser
 
@@ -191,3 +191,20 @@ def run_backup(kind: str, db: Session = Depends(get_db), u: User = Depends(requi
     audit(db, u, kind, "backup", None)
     db.commit()
     return ser(b)
+
+
+# ---------- V2: AI register (transparency of every AI/ML run)
+@router.get("/ai-runs")
+def ai_runs(module: str | None = None, limit: int = 100, db: Session = Depends(get_db), u: User = Depends(current_user)):
+    q = db.query(AiRun)
+    if module:
+        q = q.filter(AiRun.module == module)
+    return [ser(r) for r in q.order_by(AiRun.id.desc()).limit(limit)]
+
+
+@router.get("/ai-runs/{rid}")
+def ai_run(rid: int, db: Session = Depends(get_db), u: User = Depends(current_user)):
+    r = db.get(AiRun, rid)
+    if not r:
+        raise HTTPException(404)
+    return ser(r)

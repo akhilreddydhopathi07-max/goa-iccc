@@ -1,6 +1,7 @@
 import { Camera, CheckCircle2, ClipboardCheck, Flame, LogOut, MapPin, Send, Truck, UserCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Emblem } from '../components/Layout'
+import PageGuide from '../components/PageGuide'
 import { Badge, ErrorBox, PageHeader, Spinner, useApi } from '../components/ui'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
@@ -116,6 +117,7 @@ export default function Field({ mobileOnly }: { mobileOnly?: boolean }) {
   return (
     <div>
       <PageHeader module="M6 · Field Mobile Applications" title="Field App" subtitle={`Preview of the crew and officer mobile app for ${user?.station_name || 'your station'}. Crew members who sign in on a phone see this app directly.`} />
+      <PageGuide id="M6" />
       <div className="flex justify-center">
         <div className="w-[390px] h-[780px] rounded-[44px] border-[10px] border-navy-800 overflow-hidden shadow-2xl bg-cream overflow-y-auto"><App /></div>
       </div>

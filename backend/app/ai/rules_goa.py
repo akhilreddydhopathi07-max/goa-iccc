@@ -55,6 +55,15 @@ PARAMETERS = {
 }
 
 
+LABELS = {"building_height_m": "Building height", "num_floors": "Floors", "num_basements": "Basements",
+          "num_staircases": "Staircases", "min_staircase_width_m": "Narrowest staircase", "max_travel_distance_m": "Longest travel distance",
+          "access_road_width_m": "Approach road width", "min_open_space_around_m": "Open space around building",
+          "min_exit_door_width_m": "Narrowest exit door", "refuge_area_provided": "Refuge area", "wet_riser_provided": "Wet riser",
+          "sprinklers_provided": "Sprinklers", "fire_alarm_provided": "Fire alarm / detection", "yard_hydrant_provided": "Yard hydrants",
+          "underground_tank_litres": "Underground fire tank", "terrace_tank_litres": "Terrace fire tank", "fire_lift_provided": "Fire lift",
+          "fire_pump_room_provided": "Fire pump room", "extinguishers_shown": "Extinguishers", "exit_signage_shown": "Exit signs"}
+
+
 def _h(ctx):
     return ctx.get("building_height_m") or 0
 
@@ -219,3 +228,54 @@ def summarise(findings: list[dict]) -> dict:
                           "non-compliance; they are listed for verification. 'No deficiency detected' never means "
                           "the building is certified safe — the designated officer decides after inspection.")
     return s
+
+
+# ---------------- V2: plain-language transparency ----------------
+WHEN = {
+    "ACC-01": "buildings taller than 15 m", "ACC-02": "buildings taller than 15 m", "EGR-01": "buildings taller than 15 m",
+    "EGR-02": "all buildings", "EGR-03": "all buildings", "EGR-04": "all buildings", "EGR-05": "buildings taller than 24 m",
+    "SUP-01": "buildings taller than 15 m",
+    "SUP-02": "non-residential buildings above 15 m, any building above 45 m, or any building with a basement",
+    "SUP-03": "buildings above 15 m, hospitals, assembly halls and shops/malls",
+    "SUP-04": "buildings above 15 m, factories, warehouses and hazardous storage",
+    "SUP-05": "buildings taller than 15 m", "SUP-06": "buildings taller than 15 m", "SUP-07": "buildings taller than 15 m",
+    "SUP-08": "buildings taller than 15 m", "SUP-09": "all buildings", "SUP-10": "all buildings",
+}
+
+
+def selection(ctx: dict) -> dict:
+    """Which rules apply to this building and why the others were skipped."""
+    applied, skipped = [], []
+    for r in RULES:
+        (applied if r["applies"](ctx) else skipped).append({"id": r["id"], "title": r["title"], "applies_to": WHEN.get(r["id"], "")})
+    return {"applied": applied, "skipped": skipped}
+
+
+def _num(s):
+    import re
+    m = re.search(r"-?\d[\d,]*\.?\d*", s or "")
+    return float(m.group(0).replace(",", "")) if m else None
+
+
+def _fmt(x: float) -> str:
+    return f"{x:,.0f}" if abs(x - round(x)) < 1e-9 else f"{x:,.2f}".rstrip("0").rstrip(".")
+
+
+def plain(f: dict) -> str:
+    """One sentence any officer can read."""
+    res, ev, rq = f.get("result"), f.get("extracted_value"), f.get("required_value") or ""
+    if res == "pass":
+        return f"Meets the requirement: the plan shows {ev}." if ev not in (None, "Yes") else "Meets the requirement: shown on the plan."
+    if res == "not_assessable":
+        return "The plan does not show this clearly enough to check. Ask the applicant for it, or verify it during the site inspection."
+    if rq == "Required" or ev in ("No", None):
+        return "Not shown on the plan, but this building needs it. The applicant must add it."
+    a, b = _num(ev), _num(rq)
+    if a is not None and b is not None:
+        gap = abs(b - a)
+        unit = (ev or "").split()[-1] if ev and len(ev.split()) > 1 else ""
+        if rq.startswith("≥"):
+            return f"The plan shows {ev}, but the rule needs at least {rq[2:]}. It is short by {_fmt(gap)} {unit}".rstrip() + "."
+        if rq.startswith("≤"):
+            return f"The plan shows {ev}, but the rule allows at most {rq[2:]}. It is over by {_fmt(gap)} {unit}".rstrip() + "."
+    return f"The plan shows {ev}; the requirement is {rq}."

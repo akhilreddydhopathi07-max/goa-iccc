@@ -9,9 +9,11 @@ from sqlalchemy.orm import Session
 
 from ..ai import call_extract
 from ..ai.llm import AIUnavailable
+from ..ai.tracker import Tracker
+from ..config import get_settings
 from ..ai.stt import transcribe
 from ..db import get_db
-from ..models import (Asset, CallRecord, Deployment, Employee, Incident, IncidentEvent, Media, Station, User)
+from ..models import (AiRun, Asset, CallRecord, Deployment, Employee, Incident, IncidentEvent, Media, Station, User)
 from ..security import audit, current_user, notify, require_module, station_scope
 from ..util import km, page, ser, sha256
 
@@ -320,6 +322,29 @@ def _station_id(db, name):
     return s.id if s else None
 
 
+CALL_STAGES = [
+    ("receive", "Call received", "The recording or typed transcript is saved, unchanged, as the original record."),
+    ("transcribe", "Speech turned into text", "The recording is converted to text. Konkani, Marathi, Hindi and English are supported."),
+    ("extract", "Details picked out", "AI picks out the incident type, location, people trapped and hazards, quoting the caller's words for each."),
+    ("check", "Gaps flagged for the operator", "Anything the caller did not say is listed so the operator can ask for it."),
+    ("ready", "Ready for operator confirmation", "The operator checks and corrects the draft. Nothing is dispatched until the operator confirms."),
+]
+
+
+def _run_extract(db, c: CallRecord, tr: Tracker):
+    tr.start("extract")
+    ex = call_extract.extract(c.transcript, _stations(db))
+    ex["station_id"] = _station_id(db, ex.get("nearest_station"))
+    filled = {k: ex.get(k) for k in ("incident_type", "severity", "location", "landmark", "persons_trapped", "caller_name", "nearest_station")}
+    tr.done("extract", {**{k.replace("_", " ").capitalize(): ("—" if v in (None, "") else v) for k, v in filled.items()},
+                        "Reader": ex.get("engine")})
+    tr.step("check", {"Still to ask": "; ".join(ex.get("missing_details") or []) or "Nothing", "Hazards heard": ", ".join(ex.get("hazards") or []) or "None",
+                      "AI confidence": f"{round((ex.get('confidence') or 0) * 100)}%"})
+    tr.step("ready", {"Next step": "Operator confirms location and type, then creates the incident"})
+    c.extracted, c.ai_status = ex, "done"
+    tr.finish("done", summary=f"{ex.get('incident_type')} · {ex.get('location') or 'location to confirm'}", model=ex.get("engine"))
+
+
 @router.post("/calls/audio")
 async def call_audio(file: UploadFile = File(...), caller_phone: str | None = Form(None), db: Session = Depends(get_db),
                      u: User = Depends(M)):
@@ -327,18 +352,22 @@ async def call_audio(file: UploadFile = File(...), caller_phone: str | None = Fo
     c = CallRecord(caller_phone=caller_phone, station_id=u.station_id, audio=data, mime=file.content_type, ai_status="transcribing")
     db.add(c)
     db.flush()
+    tr = Tracker(db, "M5", "call_logger", f"Emergency call #{c.id}", CALL_STAGES, entity="call", entity_id=c.id, user=u.username)
+    c.ai_run_id = tr.id
+    tr.step("receive", {"Type": "Audio recording", "Size": f"{len(data) / 1024:.0f} KB", "Caller phone": caller_phone or "—"})
+    tr.start("transcribe")
     try:
         t = transcribe(data, file.filename or "call.webm", file.content_type)
         c.transcript, c.language, c.duration_s = t["text"], t.get("language"), t.get("duration")
-        ex = call_extract.extract(c.transcript, _stations(db))
-        ex["station_id"] = _station_id(db, ex.get("nearest_station"))
-        c.extracted, c.ai_status = ex, "done"
+        tr.done("transcribe", {"Model": get_settings().stt_model, "Characters": len(c.transcript or ""), "Language": t.get("language") or "auto"})
+        _run_extract(db, c, tr)
     except AIUnavailable as e:
         c.ai_status = "stt_unavailable"
         c.extracted = {"error": str(e)}
+        tr.fail("transcribe", str(e))
     audit(db, u, "call_logged", "call", c.id)
     db.commit()
-    return ser(c)
+    return {**ser(c), "run": ser(tr.run)}
 
 
 class TranscriptIn(BaseModel):
@@ -348,15 +377,17 @@ class TranscriptIn(BaseModel):
 
 @router.post("/calls/text")
 def call_text(body: TranscriptIn, db: Session = Depends(get_db), u: User = Depends(M)):
-    c = CallRecord(caller_phone=body.caller_phone, station_id=u.station_id, transcript=body.transcript, ai_status="analysing")
+    c = CallRecord(caller_phone=body.caller_phone, station_id=u.station_id, transcript=body.transcript, ai_status="analysing", language="text")
     db.add(c)
     db.flush()
-    ex = call_extract.extract(body.transcript, _stations(db))
-    ex["station_id"] = _station_id(db, ex.get("nearest_station"))
-    c.extracted, c.ai_status, c.language = ex, "done", "text"
+    tr = Tracker(db, "M5", "call_logger", f"Emergency call #{c.id}", CALL_STAGES, entity="call", entity_id=c.id, user=u.username)
+    c.ai_run_id = tr.id
+    tr.step("receive", {"Type": "Typed / pasted transcript", "Characters": len(body.transcript), "Caller phone": body.caller_phone or "—"})
+    tr.skip("transcribe", "Not needed — the operator typed the transcript.")
+    _run_extract(db, c, tr)
     audit(db, u, "call_logged", "call", c.id)
     db.commit()
-    return ser(c)
+    return {**ser(c), "run": ser(tr.run)}
 
 
 @router.get("/calls/recent")

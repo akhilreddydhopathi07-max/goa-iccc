@@ -103,6 +103,26 @@ class IntegrationLog(Base):
     message: Mapped[str | None] = mapped_column(Text)
 
 
+class AiRun(Base):
+    """V2 AI register: every AI/ML run with its steps, timings, data captured, model and outcome (transparency)."""
+    __tablename__ = "ai_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    module: Mapped[str] = mapped_column(String(8))
+    kind: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(240))
+    entity: Mapped[str | None] = mapped_column(String(40))
+    entity_id: Mapped[str | None] = mapped_column(String(40))
+    triggered_by: Mapped[str | None] = mapped_column(String(64))
+    model: Mapped[str | None] = mapped_column(String(160))
+    status: Mapped[str] = mapped_column(String(16), default="running")  # running|done|failed
+    current_stage: Mapped[str | None] = mapped_column(String(40))
+    stages: Mapped[list | None] = mapped_column(JSON)
+    output_summary: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+
+
 class BackupJob(Base):
     __tablename__ = "backup_jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -135,6 +155,7 @@ class Document(Base):
     created_by: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     verified_by: Mapped[str | None] = mapped_column(String(64))
+    ai_run_id: Mapped[int | None] = mapped_column(ForeignKey("ai_runs.id"))
 
 
 class MigrationBatch(Base):
@@ -354,6 +375,7 @@ class CallRecord(Base):
     language: Mapped[str | None] = mapped_column(String(16))
     extracted: Mapped[dict | None] = mapped_column(JSON)
     ai_status: Mapped[str] = mapped_column(String(20), default="pending")
+    ai_run_id: Mapped[int | None] = mapped_column(ForeignKey("ai_runs.id"))
     incident_id: Mapped[int | None] = mapped_column(ForeignKey("incidents.id"))
 
 
@@ -422,6 +444,8 @@ class NocApplication(Base):
     due_by: Mapped[date | None] = mapped_column(Date)
     returned_at: Mapped[datetime | None] = mapped_column(DateTime)
     portal_note: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(16), default="goa_online")  # goa_online|manual
+    received_by: Mapped[str | None] = mapped_column(String(64))
 
 
 class PlanFile(Base):
@@ -455,6 +479,7 @@ class NocAnalysis(Base):
     model: Mapped[str | None] = mapped_column(String(160))
     rulepack_version: Mapped[str] = mapped_column(String(80))
     error: Mapped[str | None] = mapped_column(Text)
+    ai_run_id: Mapped[int | None] = mapped_column(ForeignKey("ai_runs.id"))
 
 
 class NocFinding(Base):
@@ -477,6 +502,7 @@ class NocFinding(Base):
     officer_remark: Mapped[str | None] = mapped_column(Text)
     decided_by: Mapped[str | None] = mapped_column(String(64))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    bbox: Mapped[list | None] = mapped_column(JSON)  # normalised [x0,y0,x1,y1] of the evidence on the sheet
 
 
 # ---------------- M9 Prediction ----------------

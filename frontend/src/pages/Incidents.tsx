@@ -2,6 +2,7 @@ import { Mic, Search } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ago, Badge, Card, fmtDT, PageHeader, Spinner, useApi } from '../components/ui'
+import PageGuide from '../components/PageGuide'
 import { useT } from '../lib/i18n'
 
 const LV = ['I', 'II', 'III', 'IV']
@@ -22,7 +23,8 @@ export default function Incidents() {
     <div>
       <PageHeader module="M5 · Incident Management & AI Call Logger" title={t('nav_incidents')}
         subtitle="Every incident from first call to validated final report, shared live between station Watch Room, Zonal Control Room and HQ."
-        actions={<Link to="/calls" className="btn-primary"><Mic size={16} />{t('new_incident')} from call</Link>} />
+        actions={<Link to="/calls" className="btn-primary"><Mic size={16} />
+      <PageGuide id="M5" />{t('new_incident')} from call</Link>} />
       <Card pad={false}>
         <div className="flex flex-wrap gap-2 p-4">
           {['active', 'closed', ''].map((s) => (

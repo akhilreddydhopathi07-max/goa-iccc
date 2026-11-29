@@ -28,12 +28,37 @@ def _features(asset: Asset, recs: list[MaintenanceRecord], t: date) -> list[floa
             sum(r.cost for r in last12) / 1e5, 1.0 if asset.category in HEAVY else 0.0]
 
 
-def train_and_predict(db) -> dict:
+PDM_STAGES = [
+    ("load", "Maintenance history loaded", "Every service, breakdown and repair record for each appliance is collected."),
+    ("features", "History summarised per month", "For each appliance and month: age, usage, days since service, recent breakdowns and cost."),
+    ("train", "Model learns from the past", "The model learns which patterns came before a breakdown in the following 30 days."),
+    ("validate", "Tested on recent months", "The model is tested on the last 7 months it did not learn from, to check it is useful."),
+    ("score", "Every appliance scored", "Each appliance gets a 30-day breakdown risk and the reasons behind it. The workshop officer decides what to do."),
+]
+
+
+def plain(p, asset) -> str:
+    lvl = {"high": "High", "medium": "Medium", "low": "Low"}[p.level]
+    reasons = []
+    for f in (p.factors or [])[:3]:
+        u = f" {f['unit']}" if f.get("unit") else ""
+        reasons.append(f"{f['factor'].lower()} ({f['value']:,}{u} against a fleet typical {f['fleet_median']:,}{u})")
+    why = "; ".join(reasons) if reasons else "nothing unusual in its history"
+    act = {"high": "Inspect this week.", "medium": "Include in the next scheduled service.", "low": "No action needed now."}[p.level]
+    return f"{lvl} chance ({round(p.risk_30d * 100)}%) of a breakdown in the next 30 days because of {why}. {act}"
+
+
+def train_and_predict(db, user: str | None = None) -> dict:
+    from .tracker import Tracker
+    tr = Tracker(db, "M4", "pdm_training", "Predictive maintenance — retrain and score fleet", PDM_STAGES, user=user or "system", model=MODEL_VERSION)
+    tr.start("load")
     assets = db.query(Asset).filter(Asset.kind == "vehicle").all()
     recs_by = {}
     for r in db.query(MaintenanceRecord).all():
         recs_by.setdefault(r.asset_id, []).append(r)
     today = date.today()
+    tr.done("load", {"Appliances": len(assets), "Maintenance records": sum(len(v) for v in recs_by.values())})
+    tr.start("features")
     X, y, tt = [], [], []
     for a in assets:
         recs = recs_by.get(a.id, [])
@@ -45,12 +70,19 @@ def train_and_predict(db) -> dict:
                 tt.append(t)
             t += timedelta(days=30)
     X, y, tt = np.array(X), np.array(y), np.array(tt)
+    tr.done("features", {"Monthly snapshots": int(len(y)), "Signals per snapshot": ", ".join(FEATURES)})
+    tr.start("train")
     cut = today - timedelta(days=210)
-    tr, te = tt < cut, tt >= cut
+    trm, te = tt < cut, tt >= cut
     model = GradientBoostingClassifier(n_estimators=160, max_depth=3, learning_rate=0.06, random_state=7)
-    model.fit(X[tr], y[tr])
+    model.fit(X[trm], y[trm])
+    tr.done("train", {"Method": "Gradient boosting (160 small decision trees)", "Learning rows": int(trm.sum())})
+    tr.start("validate")
     auc = float(roc_auc_score(y[te], model.predict_proba(X[te])[:, 1])) if len(set(y[te])) > 1 else None
     base_rate = float(y.mean())
+    tr.done("validate", {"Test months": 7, "Ranking quality (AUC, 0.5 = guessing, 1 = perfect)": round(auc, 3) if auc else "n/a",
+                         "Typical 30-day breakdown rate": f"{round(base_rate * 100, 1)}%"})
+    tr.start("score")
     model.fit(X, y)
     med = np.median(X, axis=0)
     imp = model.feature_importances_
@@ -74,6 +106,9 @@ def train_and_predict(db) -> dict:
                                likely_system=sys_counts.most_common(1)[0][0] if sys_counts else None,
                                factors=factors[:3], model_version=MODEL_VERSION))
     db.commit()
-    return {"model_version": MODEL_VERSION, "training_rows": int(len(y)), "holdout_auc": round(auc, 3) if auc else None,
+    lv = [p.level for p in db.query(AssetPrediction).all()]
+    tr.done("score", {"High": lv.count("high"), "Medium": lv.count("medium"), "Low": lv.count("low")})
+    tr.finish("done", summary=f"{len(assets)} appliances scored; hold-out AUC {round(auc, 3) if auc else 'n/a'}")
+    return {"model_version": MODEL_VERSION, "ai_run_id": tr.id, "training_rows": int(len(y)), "holdout_auc": round(auc, 3) if auc else None,
             "base_breakdown_rate_30d": round(base_rate, 3), "assets_scored": len(assets),
             "method": "Gradient boosting on monthly snapshots of maintenance history; time-based holdout (last 7 months)."}

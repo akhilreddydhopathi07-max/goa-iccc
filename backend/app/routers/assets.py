@@ -79,14 +79,14 @@ def predictions(db: Session = Depends(get_db), u: User = Depends(current_user)):
     st = {s.id: s.name for s in db.query(Station).all()}
     rows = db.query(AssetPrediction, Asset).join(Asset, Asset.id == AssetPrediction.asset_id).order_by(AssetPrediction.risk_30d.desc()).all()
     return {"model": _last_training or {"model_version": pdm.MODEL_VERSION},
-            "items": [{**ser(p), "asset": {"id": a.id, "code": a.code, "category": a.category, "registration": a.registration,
+            "items": [{**ser(p), "plain": pdm.plain(p, a), "asset": {"id": a.id, "code": a.code, "category": a.category, "registration": a.registration,
                                            "station": st.get(a.station_id), "year": a.year, "status": a.status}} for p, a in rows]}
 
 
 @router.post("/predictions/retrain")
 def retrain(db: Session = Depends(get_db), u: User = Depends(M)):
     global _last_training
-    _last_training = pdm.train_and_predict(db)
+    _last_training = pdm.train_and_predict(db, user=u.username)
     audit(db, u, "retrain", "pdm_model", None, **{k: v for k, v in _last_training.items() if k != "method"})
     db.commit()
     return _last_training
@@ -237,7 +237,7 @@ def inspect_asset(body: InspIn, db: Session = Depends(get_db), u: User = Depends
 def asset(aid: int, db: Session = Depends(get_db), u: User = Depends(current_user)):
     a = _asset(db, aid)
     pred = db.query(AssetPrediction).filter_by(asset_id=aid).first()
-    return {**ser(a), "station_name": a.station.name, "prediction": ser(pred),
+    return {**ser(a), "station_name": a.station.name, "prediction": {**ser(pred), "plain": pdm.plain(pred, a)} if pred else None,
             "maintenance": [ser(m) for m in db.query(MaintenanceRecord).filter_by(asset_id=aid).order_by(MaintenanceRecord.day.desc()).limit(60)],
             "inspections": [ser(i) for i in db.query(Inspection).filter_by(asset_id=aid).order_by(Inspection.day.desc())],
             "work_orders": [ser(w) for w in db.query(WorkOrder).filter_by(asset_id=aid).order_by(WorkOrder.id.desc())]}

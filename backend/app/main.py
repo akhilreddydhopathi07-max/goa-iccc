@@ -17,7 +17,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger("goa-iccc")
 s = get_settings()
 
-app = FastAPI(title=s.app_name, version="1.0.0",
+app = FastAPI(title=s.app_name, version="2.0.0",
               description="Goa ICCC — integrated digital platform for Goa Fire & Emergency Services (modules M1–M9).")
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in s.cors_origins.split(",")], allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
@@ -35,7 +35,7 @@ async def timing(request: Request, call_next):
 for r in (auth, core, records, personnel, assets, incidents, field, dashboard, noc, risk):
     app.include_router(r.router)
 
-STATE = {"ready": False, "message": "starting"}
+STATE = {"ready": False, "message": "starting", "version": "2.0"}
 
 
 @app.get("/api/status")

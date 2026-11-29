@@ -2,6 +2,7 @@ import { CalendarDays, GraduationCap, RefreshCw, Search, UserCheck, Users } from
 import { useState } from 'react'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Badge, Card, fmtD, fmtDT, Modal, PageHeader, Spinner, Stat, Tabs, useApi } from '../components/ui'
+import PageGuide from '../components/PageGuide'
 import { api } from '../lib/api'
 import { useT } from '../lib/i18n'
 
@@ -14,7 +15,8 @@ export default function Personnel() {
     <div>
       <PageHeader module="M3 · Personnel Management System" title={t('nav_personnel')}
         subtitle="HRMS-linked staff records with real-time duty status, leave, attendance, training and certification across all stations."
-        actions={<button className="btn-ghost" onClick={async () => { const r = await api.post('/personnel/hrms/sync'); alert(r.message); stats.reload() }}><RefreshCw size={16} />Sync with HRMS</button>} />
+        actions={<button className="btn-ghost" onClick={async () => { const r = await api.post('/personnel/hrms/sync'); alert(r.message); stats.reload() }}><RefreshCw size={16} />
+      <PageGuide id="M3" />Sync with HRMS</button>} />
       {s && (
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
           <Stat tone="navy" icon={<Users />} label="Staff in system" value={s.employees} sub={`Sanctioned strength ${s.sanctioned_strength} · HRMS ${s.hrms?.status}`} />

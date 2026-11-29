@@ -60,7 +60,27 @@ FEATURE_NAMES = ["station", "station_base_rate", "season_sin", "season_cos", "we
                  "wind_kmh", "rain_mm", "dry_spell_days", "festival", "incidents_last_7d"]
 
 
-def train_and_forecast(db, horizon: int = 7) -> RiskRun:
+RISK_STAGES = [
+    ("history", "Fire history loaded", "Three years of fire incidents for every station area are counted day by day."),
+    ("weather", "Weather history matched", "Each day is matched with temperature, humidity, wind, rain and the number of dry days."),
+    ("train", "Model learns the patterns", "The model learns how weather, season, festivals and recent fires change the number of fires."),
+    ("validate", "Tested on the last 120 days", "Predictions for days the model did not learn from are compared with what actually happened."),
+    ("forecast", "Next 7 days forecast", "The latest weather forecast is fed in to predict each station area's fire risk for the coming week."),
+    ("explain", "Reasons written for each area", "Each area gets its risk level and the main reasons. Officers decide whether to warn the public."),
+]
+
+
+def plain(score) -> str:
+    lv = score.level.replace("_", " ")
+    why = ", ".join(f.lower() for f in (score.factors or [])) or "normal seasonal conditions"
+    return (f"{lv.capitalize()} fire risk: about {score.expected_incidents:.1f} fire call(s) expected "
+            f"({round(score.probability * 100)}% chance of at least one), mainly because of {why}.")
+
+
+def train_and_forecast(db, horizon: int = 7, user: str | None = None) -> RiskRun:
+    from .tracker import Tracker
+    tr = Tracker(db, "M9", "risk_forecast", "Fire risk — retrain and 7-day forecast", RISK_STAGES, user=user or "system", model=MODEL_VERSION)
+    tr.start("history")
     stations = db.query(Station).filter(Station.is_hq.is_(False)).order_by(Station.id).all()
     today = date.today()
     start = today - timedelta(days=3 * 365)
@@ -71,6 +91,8 @@ def train_and_forecast(db, horizon: int = 7) -> RiskRun:
             counts[(inc.station_id, inc.received_at.date())] += 1
             types[(inc.station_id, inc.received_at.month)][inc.incident_type] += 1
     days = (today - start).days
+    tr.done("history", {"Station areas": len(stations), "Fire incidents counted": sum(counts.values()), "Period": f"{start} to {today}"})
+    tr.start("weather")
     base = {s.id: sum(v for (sid, _), v in counts.items() if sid == s.id) / days for s in stations}
     X, y, dts = [], [], []
     series = {}
@@ -84,15 +106,19 @@ def train_and_forecast(db, horizon: int = 7) -> RiskRun:
             dts.append(d)
             d += timedelta(days=1)
     X, y, dts = np.array(X, dtype=float), np.array(y, dtype=float), np.array(dts)
+    tr.done("weather", {"Station-days prepared": int(len(y)), "Weather history": "Goa climatology model (until IMD history is provided)"})
+    tr.start("train")
     cut = today - timedelta(days=120)
-    tr, te = dts < cut, dts >= cut
+    trm, te = dts < cut, dts >= cut
     model = HistGradientBoostingRegressor(loss="poisson", max_iter=250, learning_rate=0.06, max_leaf_nodes=24,
                                           categorical_features=[0], random_state=11)
-    model.fit(X[tr], y[tr])
+    model.fit(X[trm], y[trm])
+    tr.done("train", {"Method": "Poisson gradient boosting", "Signals": ", ".join(FEATURE_NAMES), "Learning rows": int(trm.sum())})
+    tr.start("validate")
     pred = model.predict(X[te])
     # seasonal baseline: station x month mean from training period
     sm = defaultdict(list)
-    for row, yy, dd in zip(X[tr], y[tr], dts[tr]):
+    for row, yy, dd in zip(X[trm], y[trm], dts[trm]):
         sm[(int(row[0]), dd.month)].append(yy)
     basepred = np.array([np.mean(sm.get((int(r[0]), d.month), [0])) for r, d in zip(X[te], dts[te])])
     mae, mae_b = float(np.mean(np.abs(pred - y[te]))), float(np.mean(np.abs(basepred - y[te])))
@@ -100,13 +126,15 @@ def train_and_forecast(db, horizon: int = 7) -> RiskRun:
     k = max(1, int(0.2 * len(pred)))
     cap = float(y[te][np.argsort(-pred)[:k]].sum() / max(1, y[te].sum()))
     cap_b = float(y[te][np.argsort(-basepred)[:k]].sum() / max(1, y[te].sum()))
+    tr.done("validate", {"Busiest 20% of days caught": f"{round(cap * 100)}% of fires (simple seasonal average: {round(cap_b * 100)}%)",
+                         "Average error per station-day": f"{mae:.3f} fires (seasonal average: {mae_b:.3f})"})
     model.fit(X, y)
-
+    tr.start("forecast")
     fc, source = forecast(stations, horizon)
     run = RiskRun(model_version=MODEL_VERSION, weather_source=source, horizon_days=horizon, metrics={
         "holdout_days": 120, "mae": round(mae, 4), "mae_seasonal_baseline": round(mae_b, 4),
         "top20_capture": round(cap, 3), "top20_capture_baseline": round(cap_b, 3),
-        "training_rows": int(tr.sum()), "features": FEATURE_NAMES,
+        "training_rows": int(trm.sum()), "features": FEATURE_NAMES,
         "method": "Poisson gradient boosting per station-day; held-out last 120 days vs station-month seasonal baseline."})
     db.add(run)
     db.flush()
@@ -121,6 +149,8 @@ def train_and_forecast(db, horizon: int = 7) -> RiskRun:
             lam = float(model.predict(np.array([_row(i, base[s.id], d, wx, dry, hist)], dtype=float))[0])
             allp.append(lam)
             rows.append((s, d, wx, dry, lam, hist))
+    tr.done("forecast", {"Weather source": source, "Days ahead": horizon, "Area-days forecast": len(rows)})
+    tr.start("explain")
     q = np.quantile(allp, [0.5, 0.75, 0.9, 0.97]) if allp else [0, 0, 0, 0]
     for s, d, wx, dry, lam, hist in rows:
         prob = 1 - math.exp(-lam)
@@ -145,5 +175,10 @@ def train_and_forecast(db, horizon: int = 7) -> RiskRun:
         db.add(RiskScore(run_id=run.id, station_id=s.id, day=d, expected_incidents=round(lam, 3),
                          probability=round(prob, 3), score=round(min(100, 100 * lam / max(q[3], 1e-6) * 0.9), 1),
                          level=level, weather=wx, factors=factors or ["Seasonal baseline"], likely_type=lt))
+    db.commit()
+    hi = db.query(RiskScore).filter(RiskScore.run_id == run.id, RiskScore.level.in_(("high", "very_high"))).count()
+    tr.done("explain", {"High / very high area-days": hi, "Next step": "Officers review and may draft a warning (needs Director / zonal approval)"})
+    tr.finish("done", summary=f"7-day forecast for {len(stations)} areas; {hi} high-risk area-days", model=MODEL_VERSION)
+    run.metrics = {**run.metrics, "ai_run_id": tr.id}
     db.commit()
     return run

@@ -1,5 +1,7 @@
 import { Database, FileCheck2, FileWarning, Layers, Search, Sparkles, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import PageGuide from '../components/PageGuide'
+import PipelineTracker from '../components/PipelineTracker'
 import { AINote, Badge, Card, ErrorBox, fmtDT, Modal, PageHeader, Spinner, Stat, Tabs, useApi } from '../components/ui'
 import { api } from '../lib/api'
 import { useT } from '../lib/i18n'
@@ -16,6 +18,7 @@ export default function Records() {
     <div>
       <PageHeader module="M2 · Digitisation & Document Management" title={t('nav_records')}
         subtitle="Legacy registers, service books, logbooks and inspection files turned into a searchable, source-linked archive. AI reads scanned pages; staff verify before import." />
+      <PageGuide id="M2" />
       {s && (
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
           <Stat tone="navy" icon={<Layers />} label="Pages in migration plan" value={s.pages_total.toLocaleString('en-IN')} sub="Across all repositories" />
@@ -55,7 +58,7 @@ function Docs({ onChange }: { onChange: () => void }) {
           ))}</tbody>
         </table>
       )}
-      <UploadModal open={up} onClose={() => setUp(false)} onDone={(d) => { setUp(false); reload(); onChange(); setSel(d) }} />
+      <UploadModal open={up} onClose={() => { setUp(false); reload(); onChange() }} onDone={(d) => { setUp(false); reload(); onChange(); setSel(d) }} />
       <VerifyModal doc={sel} onClose={() => setSel(null)} onDone={() => { setSel(null); reload(); onChange() }} />
     </Card>
   )
@@ -63,30 +66,44 @@ function Docs({ onChange }: { onChange: () => void }) {
 
 function UploadModal({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: (d: any) => void }) {
   const st = useApi<any[]>('/core/stations')
-  const [f, setF] = useState<File | null>(null)
-  const [meta, setMeta] = useState({ title: '', record_type: 'personnel', station_id: '', year: '' })
+  const [files, setFiles] = useState<File[]>([])
+  const [meta, setMeta] = useState({ record_type: 'personnel', station_id: '', year: '' })
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [results, setResults] = useState<any[]>([])
   const go = async () => {
-    setBusy(true); setErr(null)
-    const fd = new FormData()
-    fd.append('file', f!)
-    Object.entries(meta).forEach(([k, v]) => v && fd.append(k, v))
-    try { onDone(await api.upload('/records/documents', fd)) } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
+    setBusy(true); setErr(null); setResults([])
+    const out: any[] = []
+    for (const f of files) {
+      const fd = new FormData()
+      fd.append('file', f)
+      fd.append('title', f.name.replace(/\.[^.]+$/, ''))
+      Object.entries(meta).forEach(([k, v]) => v && fd.append(k, v))
+      try { out.push(await api.upload('/records/documents', fd)) } catch (e: any) { out.push({ title: f.name, error: e.message }) }
+      setResults([...out])
+    }
+    setBusy(false)
   }
+  const close = () => { setFiles([]); setResults([]); onClose() }
   return (
-    <Modal open={open} onClose={onClose} title="Scan / upload a legacy record">
+    <Modal open={open} onClose={close} title="Scan / upload legacy records (one or many)" wide>
       <div className="space-y-3">
-        <input type="file" accept="application/pdf,image/*" onChange={(e) => { const x = e.target.files?.[0] || null; setF(x); if (x && !meta.title) setMeta({ ...meta, title: x.name.replace(/\.[^.]+$/, '') }) }} />
-        <div><label className="label">Title</label><input className="input" value={meta.title} onChange={(e) => setMeta({ ...meta, title: e.target.value })} /></div>
+        <input type="file" multiple accept="application/pdf,image/*" onChange={(e) => setFiles(Array.from(e.target.files || []))} />
+        {files.length > 0 && <div className="text-xs text-navy-500">{files.length} file(s) selected: {files.map((f) => f.name).join(', ')}</div>}
         <div className="grid grid-cols-3 gap-2">
           <div><label className="label">Type</label><select className="input" value={meta.record_type} onChange={(e) => setMeta({ ...meta, record_type: e.target.value })}>{RT.map((r) => <option key={r}>{r}</option>)}</select></div>
           <div><label className="label">Station</label><select className="input" value={meta.station_id} onChange={(e) => setMeta({ ...meta, station_id: e.target.value })}><option value="">—</option>{st.data?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
           <div><label className="label">Year</label><input className="input" value={meta.year} onChange={(e) => setMeta({ ...meta, year: e.target.value })} /></div>
         </div>
-        <AINote><Sparkles size={14} className="mt-0.5 shrink-0" />AI reads the scan (English, Marathi, Konkani, Hindi; typed or handwritten) and proposes fields. Unreadable values stay blank — nothing is invented.</AINote>
+        <AINote><Sparkles size={14} className="mt-0.5 shrink-0" />AI reads each scan (English, Marathi, Konkani, Hindi; typed or handwritten) and proposes fields with the words they came from. Unreadable values stay blank — nothing is invented. A staff member verifies each record.</AINote>
         <ErrorBox msg={err} />
-        <button className="btn-primary w-full" disabled={!f || busy} onClick={go}>{busy ? 'Uploading & extracting…' : 'Upload & extract'}</button>
+        <button className="btn-primary w-full" disabled={!files.length || busy} onClick={go}>{busy ? `Reading ${results.length + 1} of ${files.length}…` : `Upload & read ${files.length || ''} file(s)`}</button>
+        {results.map((r, i) => r.error ? <ErrorBox key={i} msg={`${r.title}: ${r.error}`} /> : (
+          <div key={i}>
+            <PipelineTracker run={r.run} title={`${r.title} — ${r.run?.output_summary || ''}`} compact />
+            <button className="btn-ghost btn-sm mt-1" onClick={() => onDone(r)}>Open to verify →</button>
+          </div>
+        ))}
       </div>
     </Modal>
   )
@@ -110,9 +127,10 @@ function VerifyModal({ doc, onClose, onDone }: { doc: any; onClose: () => void; 
             {url && (data.mime.startsWith('image/') ? <img src={url} className="w-full h-full object-contain" /> : <iframe src={url} className="w-full h-full" />)}
           </div>
           <div className="space-y-3">
+            {data.run && <PipelineTracker run={data.run} title="How this record was read" compact />}
             <div className="text-xs text-navy-400">Engine: {data.extracted?.engine || '—'} {data.extracted?.confidence && `· confidence ${Math.round(data.extracted.confidence * 100)}%`}</div>
             <div className="label">Extracted fields (correct before accepting)</div>
-            {Object.entries(fields).map(([k, v]) => <div key={k} className="grid grid-cols-3 gap-2 items-center"><span className="text-xs font-semibold text-navy-500">{k}</span><input className="input col-span-2 !py-1" value={v} onChange={(e) => setFields({ ...fields, [k]: e.target.value })} /></div>)}
+            {Object.entries(fields).map(([k, v]) => <div key={k} className="grid grid-cols-3 gap-2 items-start"><span className="text-xs font-semibold text-navy-500 pt-1.5">{k}</span><div className="col-span-2"><input className="input !py-1" value={v} onChange={(e) => setFields({ ...fields, [k]: e.target.value })} />{data.extracted?.evidence?.[k] && <div className="text-[11px] text-coast-700 truncate">Read from: “{data.extracted.evidence[k]}”</div>}</div></div>)}
             <button className="btn-ghost btn-sm" onClick={() => { const k = prompt('Field name'); if (k) setFields({ ...fields, [k]: '' }) }}>+ Add field</button>
             <div className="label">OCR text</div>
             <pre className="text-xs whitespace-pre-wrap bg-cream rounded-xl p-3 max-h-40 overflow-y-auto font-sans">{data.ocr_text || '—'}</pre>

@@ -497,7 +497,7 @@ def seed(db):
                              height_m=sp["height"], floors=sp["floors"], basements=sp["basements"], plot_area_sqm=sp["plot"],
                              built_up_sqm=round(sp["plot"] * 0.4 * sp["floors"]), status="received",
                              received_at=datetime.utcnow() - timedelta(days=R.randint(0, 6)),
-                             due_by=today + timedelta(days=R.randint(4, 12)))
+                             due_by=today + timedelta(days=R.randint(4, 12)), source="goa_online")
         db.add(app)
         db.flush()
         pdf = make_plan_pdf(sp)

@@ -1,5 +1,7 @@
 import { Activity, DatabaseBackup, KeyRound, Lock, Plug, RefreshCw, Server, ShieldCheck, Users } from 'lucide-react'
 import { useState } from 'react'
+import PageGuide from '../components/PageGuide'
+import PipelineTracker from '../components/PipelineTracker'
 import { AINote, Badge, Card, ErrorBox, fmtDT, Modal, PageHeader, Spinner, Stat, Tabs, useApi } from '../components/ui'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
@@ -7,22 +9,23 @@ import { useT } from '../lib/i18n'
 
 export default function Admin() {
   const { t } = useT()
-  const [tab, setTab] = useState('health')
+  const [tab, setTab] = useState('ai')
   const h = useApi<any>('/core/health')
   const d = h.data
   return (
     <div>
       <PageHeader module="M1 · Platform Core & Governance" title={t('nav_admin')}
         subtitle="One sign-in, role-based access, four languages, integration hub, audit trail, service levels and backup for every module." />
+      <PageGuide id="M1" />
       {d && (
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
           <Stat tone="coast" icon={<Activity />} label="Availability (last hour)" value={`${d.availability_pct}%`} sub={`Target ≥ ${d.sla.uptime_target}% · ${d.requests_last_hour} requests`} />
           <Stat tone="navy" icon={<Server />} label="App p95 response" value={`${d.app_p95_ms} ms`} sub={`Target < ${d.sla.app_response_s} s · DB ${d.db_query_ms} ms (< ${d.sla.db_query_s} s)`} />
           <Stat tone="saffron" icon={<DatabaseBackup />} label="Backup success" value={`${d.backup_success_pct}%`} sub={`Target ${d.sla.backup_success_pct}%`} />
-          <Stat tone="fire" icon={<ShieldCheck />} label="AI services" value={d.ai.llm ? 'OpenAI on' : 'AI off'} sub={`${d.ai.vision_model || '—'} · STT ${d.ai.stt_model || 'off'} · ${d.environment}`} />
+          <Stat tone="fire" icon={<ShieldCheck />} label="AI services" value={d.ai.llm ? 'AI on' : 'AI off'} sub={`${d.ai.vision_model || '—'} · STT ${d.ai.stt_model || 'off'} · ${d.environment}`} />
         </div>
       )}
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'health', label: 'Service levels' }, { id: 'int', label: 'Integration hub' }, { id: 'users', label: 'Users & roles' }, { id: 'audit', label: 'Audit trail' }, { id: 'backup', label: 'Backup & DR' }, { id: 'mfa', label: 'My security' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'ai', label: 'AI register' }, { id: 'health', label: 'Service levels' }, { id: 'int', label: 'Integration hub' }, { id: 'users', label: 'Users & roles' }, { id: 'audit', label: 'Audit trail' }, { id: 'backup', label: 'Backup & DR' }, { id: 'mfa', label: 'My security' }]} />
       {tab === 'health' && d && (
         <Card title="RFP Section 10 service levels">
           <table className="w-full"><thead><tr><th className="th">Parameter</th><th className="th">Target</th><th className="th">Measured</th></tr></thead>
@@ -34,6 +37,7 @@ export default function Admin() {
             </tbody></table>
         </Card>
       )}
+      {tab === 'ai' && <AiRegister />}
       {tab === 'int' && <Integrations />}
       {tab === 'users' && <UsersTab />}
       {tab === 'audit' && <Audit />}
@@ -151,5 +155,29 @@ function Mfa() {
         </div>
       )}
     </Card>
+  )
+}
+
+
+const MOD: Record<string, string> = { M2: 'Records', M4: 'Fleet', M5: 'Call logger', M8: 'Fire NOC', M9: 'Fire risk' }
+function AiRegister() {
+  const [mod, setMod] = useState('')
+  const { data } = useApi<any[]>(`/core/ai-runs?limit=100${mod ? `&module=${mod}` : ''}`, [mod])
+  const [sel, setSel] = useState<any>(null)
+  return (
+    <div className="grid xl:grid-cols-5 gap-6">
+      <Card className="xl:col-span-2" title="Every AI run, newest first" actions={<select className="input !w-auto !py-1 text-xs" value={mod} onChange={(e) => setMod(e.target.value)}><option value="">All modules</option>{Object.entries(MOD).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>} pad={false}>
+        {!data ? <Spinner /> : data.map((r) => (
+          <button key={r.id} onClick={() => setSel(r)} className={`w-full text-left px-5 py-3 border-t border-navy-50 hover:bg-cream ${sel?.id === r.id ? 'bg-fire-50/50' : ''}`}>
+            <div className="flex items-center gap-2"><span className="chip bg-navy-50 text-navy-600">{MOD[r.module] || r.module}</span><Badge v={r.status === 'done' ? 'approved' : r.status === 'failed' ? 'fail' : 'pending'} label={r.status} /><span className="ml-auto text-[11px] text-navy-400">{fmtDT(r.started_at)}</span></div>
+            <div className="text-sm font-semibold mt-1">{r.title}</div>
+            <div className="text-xs text-navy-500 truncate">{r.output_summary || r.error || ''}{r.triggered_by ? ` · by ${r.triggered_by}` : ''}</div>
+          </button>
+        ))}
+      </Card>
+      <div className="xl:col-span-3">
+        {sel ? <PipelineTracker run={sel} title={sel.title} key={sel.id} /> : <Card><div className="text-sm text-navy-500 py-10 text-center">Choose a run to see every step: what it did, when, how long it took, and what it found.</div></Card>}
+      </div>
+    </div>
   )
 }

@@ -40,6 +40,9 @@ const D: Record<string, Record<Lang, string>> = {
   notifications: { en: 'Notifications', hi: 'सूचनाएँ', mr: 'सूचना', kok: 'सुचोवण्यो' },
   readiness: { en: 'Station readiness', hi: 'स्टेशन तत्परता', mr: 'केंद्र सज्जता', kok: 'केंद्र तयारी' },
   today_risk: { en: "Today's fire risk", hi: 'आज का अग्नि जोखिम', mr: 'आजचा आग धोका', kok: 'आयचो उज्याचो धोको' },
+  nav_help: { en: 'Help & glossary', hi: 'सहायता व शब्दावली', mr: 'मदत व शब्दसूची', kok: 'मदत आनी शब्दावळ' },
+  simple_view: { en: 'Simple', hi: 'सरल', mr: 'सोपे', kok: 'सोपें' },
+  detailed_view: { en: 'Detailed', hi: 'विस्तृत', mr: 'सविस्तर', kok: 'सविस्तर' },
   synthetic: { en: 'Demo environment · synthetic data', hi: 'डेमो वातावरण · कृत्रिम डेटा', mr: 'डेमो वातावरण · कृत्रिम डेटा', kok: 'डेमो वातावरण · कृत्रिम डेटा' },
 }
 

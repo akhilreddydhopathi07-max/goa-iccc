@@ -33,17 +33,17 @@ def latest(db: Session = Depends(get_db), u: User = Depends(M)):
     scores = db.query(RiskScore).filter_by(run_id=r.id).order_by(RiskScore.day, RiskScore.station_id).all()
     by_station = defaultdict(list)
     for s in scores:
-        by_station[s.station_id].append(ser(s))
+        by_station[s.station_id].append({**ser(s), "plain": risk_model.plain(s)})
     today = [s for s in scores if s.day == min(x.day for x in scores)]
     return {"run": ser(r), "days": sorted({s.day.isoformat() for s in scores}),
-            "today": sorted([{**ser(s), "station": st[s.station_id].name, "lat": st[s.station_id].lat, "lon": st[s.station_id].lon}
+            "today": sorted([{**ser(s), "plain": risk_model.plain(s), "station": st[s.station_id].name, "lat": st[s.station_id].lat, "lon": st[s.station_id].lon}
                              for s in today], key=lambda x: -x["expected_incidents"]),
             "forecast": {st[sid].name: rows for sid, rows in by_station.items()}}
 
 
 @router.post("/run")
 def run(db: Session = Depends(get_db), u: User = Depends(M)):
-    r = risk_model.train_and_forecast(db)
+    r = risk_model.train_and_forecast(db, user=u.username)
     i = db.query(Integration).filter_by(code="IMD").first()
     if i:
         i.last_sync, i.message = datetime.utcnow(), f"IMD access pending. Weather used: {r.weather_source}"

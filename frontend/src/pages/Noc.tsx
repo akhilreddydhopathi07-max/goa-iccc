@@ -1,48 +1,69 @@
-import { Download, FileSearch, ShieldAlert } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Download, FilePlus2, FileSearch, Globe, ShieldAlert, Upload, UserRound, X } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { AINote, Badge, Card, fmtD, fmtDT, PageHeader, Spinner, Stat, useApi } from '../components/ui'
+import PageGuide from '../components/PageGuide'
+import { AINote, Badge, Card, ErrorBox, fmtD, fmtDT, Modal, PageHeader, Spinner, Stat, useApi } from '../components/ui'
 import { api } from '../lib/api'
 import { useT } from '../lib/i18n'
+import { useMode } from '../lib/mode'
+
+export const STATUS_PLAIN: Record<string, [string, string]> = {
+  received: ['Waiting for AI check', 'draft'], analysing: ['AI check running', 'pending'], pre_screened: ['Ready for officer review', 'pending'],
+  under_review: ['Officer reviewing', 'pending'], returned_shortfall: ['Returned: changes needed', 'fail'], cleared_for_inspection: ['Cleared for site inspection', 'approved'],
+}
 
 export default function Noc() {
   const { t } = useT()
+  const { detailed } = useMode()
+  const nav = useNavigate()
   const { data, reload } = useApi<any[]>('/noc/applications')
   const stats = useApi<any>('/noc/stats')
   const rp = useApi<any>('/noc/rulepack')
+  const [src, setSrc] = useState('')
+  const [open, setOpen] = useState(false)
   if (!data) return <Spinner />
+  const rows = data.filter((a) => !src || a.source === src)
   const pending = data.filter((a) => ['received', 'pre_screened', 'under_review', 'analysing'].includes(a.status))
   return (
     <div>
-      <PageHeader module="M8 · AI Fire NOC Plan Analysis (behind Goa Online)" title={t('nav_noc')}
-        subtitle="Applications arrive from the existing Goa Online NOC/Audit portal. AI pre-screens the building plans against the Goa rule-pack; the designated officer accepts or rejects each finding and returns the result to the portal."
-        actions={<button className="btn-primary" onClick={async () => { await api.post('/noc/sync'); reload(); stats.reload() }}><Download size={16} />Pull new applications from Goa Online</button>} />
+      <PageHeader module="M8 · AI Fire NOC Plan Analysis" title={t('nav_noc')}
+        subtitle="Building plans are checked for fire-safety problems before the officer reviews them. Applications arrive from Goa Online or are uploaded by hand."
+        actions={<>
+          <button className="btn-primary" onClick={() => setOpen(true)}><FilePlus2 size={16} />New application (upload plans)</button>
+          <button className="btn-ghost" onClick={async () => { await api.post('/noc/sync'); reload(); stats.reload() }}><Download size={16} />Pull from Goa Online</button>
+        </>} />
+      <PageGuide id="M8" />
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-        <Stat tone="saffron" icon={<FileSearch />} label="Awaiting review" value={pending.length} sub={`${data.length} applications in queue`} />
-        <Stat tone="fire" icon={<ShieldAlert />} label="With blocker findings" value={data.filter((a) => a.summary?.fail_by_severity?.high).length} sub="High-severity deficiencies" />
-        <Stat tone="coast" icon={<FileSearch />} label="Returned to portal" value={data.filter((a) => a.status.startsWith('returned') || a.status === 'cleared_for_inspection').length} sub="Shortfall or cleared for inspection" />
-        <Stat tone="navy" icon={<FileSearch />} label="Rule-pack" value={rp.data?.rules?.length ?? '—'} sub={rp.data?.version} />
+        <Stat tone="saffron" icon={<FileSearch />} label="Waiting for review" value={pending.length} sub={`${data.length} applications in total`} />
+        <Stat tone="fire" icon={<ShieldAlert />} label="Serious problems found" value={data.filter((a) => a.summary?.fail_by_severity?.high).length} sub="Applications with a blocker" />
+        <Stat tone="navy" icon={<UserRound />} label="Uploaded by hand" value={data.filter((a) => a.source === 'manual').length} sub="Counter, post or email" />
+        <Stat tone="coast" icon={<Globe />} label="From Goa Online" value={data.filter((a) => a.source !== 'manual').length} sub={detailed ? rp.data?.version : 'Received through the portal'} />
       </div>
       <div className="grid xl:grid-cols-3 gap-6">
-        <Card className="xl:col-span-2" title="Application queue" pad={false}>
+        <Card className="xl:col-span-2" title="Applications" pad={false}
+          actions={<select className="input !w-auto !py-1 text-xs" value={src} onChange={(e) => setSrc(e.target.value)}><option value="">All sources</option><option value="goa_online">Goa Online</option><option value="manual">Uploaded by hand</option></select>}>
           <table className="w-full">
-            <thead><tr><th className="th">Goa Online ref</th><th className="th">Building</th><th className="th">Occupancy</th><th className="th">Height</th><th className="th">AI pre-screen</th><th className="th">Status</th><th className="th">Due</th></tr></thead>
+            <thead><tr><th className="th">Application</th><th className="th">Building</th><th className="th">Source</th><th className="th">AI check result</th><th className="th">Where it is now</th><th className="th">Due</th></tr></thead>
             <tbody>
-              {data.map((a) => (
-                <tr key={a.id} className="hover:bg-cream">
-                  <td className="td"><Link to={`/noc/${a.id}`} className="font-semibold text-fire-700 text-xs">{a.portal_ref}</Link><div className="text-[11px] text-navy-400">{fmtDT(a.received_at)}</div></td>
-                  <td className="td"><b>{a.building_name}</b><div className="text-xs text-navy-400">{a.establishment_category}</div></td>
-                  <td className="td">{a.occupancy_class}</td><td className="td">{a.height_m} m</td>
-                  <td className="td">{a.summary ? <div className="text-xs"><span className="text-fire-700 font-bold">{a.summary.fail} fail</span> · {a.summary.pass} pass · {a.summary.not_assessable} n/a</div> : <span className="text-xs text-navy-400">not analysed</span>}</td>
-                  <td className="td"><Badge v={a.status === 'cleared_for_inspection' ? 'approved' : a.status === 'returned_shortfall' ? 'fail' : a.status === 'pre_screened' ? 'pending' : 'draft'} label={a.status.replace(/_/g, ' ')} /></td>
-                  <td className="td text-xs">{fmtD(a.due_by)}</td>
-                </tr>
-              ))}
+              {rows.map((a) => {
+                const [label, tone] = STATUS_PLAIN[a.status] || [a.status, 'draft']
+                return (
+                  <tr key={a.id} className="hover:bg-cream cursor-pointer" onClick={() => nav(`/noc/${a.id}`)}>
+                    <td className="td"><Link to={`/noc/${a.id}`} className="font-semibold text-fire-700 text-xs">{a.portal_ref}</Link><div className="text-[11px] text-navy-400">{fmtDT(a.received_at)}</div></td>
+                    <td className="td"><b>{a.building_name}</b><div className="text-xs text-navy-400">{a.establishment_category} · {a.height_m} m</div></td>
+                    <td className="td">{a.source === 'manual' ? <span className="chip bg-navy-100 text-navy-700"><Upload size={10} />By hand</span> : <span className="chip bg-coast-100 text-coast-700"><Globe size={10} />Goa Online</span>}</td>
+                    <td className="td">{a.summary ? <div className="text-xs"><b className="text-fire-700">{a.summary.fail} problems</b> · {a.summary.pass} OK · {a.summary.not_assessable} to verify</div> : <span className="text-xs text-navy-400">not checked yet</span>}</td>
+                    <td className="td"><Badge v={tone} label={label} /></td>
+                    <td className="td text-xs">{fmtD(a.due_by)}</td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </Card>
         <div className="space-y-6">
-          <Card title="Most common deficiencies">
+          <Card title="Most common problems">
             {stats.data?.common_violations?.length ? (
               <ResponsiveContainer width="100%" height={260}>
                 <BarChart data={stats.data.common_violations} layout="vertical" margin={{ left: 20 }}>
@@ -50,11 +71,84 @@ export default function Noc() {
                   <Bar dataKey="count" fill="#C62828" radius={[0, 6, 6, 0]} />
                 </BarChart>
               </ResponsiveContainer>
-            ) : <div className="text-sm text-navy-400">Run analyses to see patterns.</div>}
+            ) : <div className="text-sm text-navy-400">Run checks to see patterns.</div>}
           </Card>
-          <AINote>The rule-pack values are indicative (NBC 2016 Part 4 structure) and must be replaced by the GFS-approved rule-pack before production. "No deficiency detected" never certifies a building; the designated officer decides after inspection.</AINote>
+          <AINote>The rule values are indicative and must be replaced by the GFS-approved rule-pack before production. "No problem found" never certifies a building; the designated officer decides after inspection.</AINote>
         </div>
       </div>
+      <ManualUpload open={open} onClose={() => setOpen(false)} onDone={(a) => { setOpen(false); nav(`/noc/${a.id}`) }} />
     </div>
+  )
+}
+
+function ManualUpload({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: (a: any) => void }) {
+  const st = useApi<any[]>('/core/stations')
+  const rp = useApi<any>('/noc/rulepack')
+  const [files, setFiles] = useState<File[]>([])
+  const [drag, setDrag] = useState(false)
+  const [f, setF] = useState<any>({ applicant: '', building_name: '', address: '', establishment_category: '', station_id: '', height_m: '', floors: '', basements: '0', plot_area_sqm: '', reference: '', noc_type: 'initial', analyse_now: true })
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const add = (list: FileList | null) => {
+    const ok = Array.from(list || []).filter((x) => ['application/pdf', 'image/png', 'image/jpeg'].includes(x.type))
+    if (ok.length < (list?.length || 0)) setErr('Only PDF, PNG and JPG files can be used as plans.')
+    setFiles((p) => [...p, ...ok])
+  }
+  const valid = files.length && f.applicant && f.building_name && f.address && f.establishment_category
+  const submit = async () => {
+    setBusy(true); setErr(null)
+    const fd = new FormData()
+    files.forEach((x) => fd.append('files', x))
+    Object.entries(f).forEach(([k, v]) => { if (v !== '' && v != null) fd.append(k, String(v)) })
+    try { onDone(await api.upload('/noc/applications/manual', fd)) } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
+  }
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value })
+  return (
+    <Modal open={open} onClose={onClose} title="New NOC application — upload plans by hand" wide>
+      <p className="text-sm text-navy-600 mb-4">Use this for applications received at the counter, by post or by email. Steps: <b>1</b> add the plan files, <b>2</b> fill in the building details, <b>3</b> press Register. The AI check starts straight away if you leave the box ticked.</p>
+      <div className="grid md:grid-cols-2 gap-6">
+        <div>
+          <div className="label">1 · Plan files (PDF, PNG or JPG — one or many)</div>
+          <div onDragOver={(e) => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); add(e.dataTransfer.files) }}
+            onClick={() => input.current?.click()}
+            className={`rounded-2xl border-2 border-dashed p-6 text-center cursor-pointer ${drag ? 'border-fire-400 bg-fire-50' : 'border-navy-200 bg-cream hover:border-fire-300'}`}>
+            <Upload className="mx-auto text-navy-400" />
+            <div className="text-sm font-semibold mt-2">Drag files here or click to choose</div>
+            <div className="text-xs text-navy-400">Several files are joined into one plan set in the order shown</div>
+            <input ref={input} type="file" multiple accept="application/pdf,image/png,image/jpeg" className="hidden" onChange={(e) => add(e.target.files)} />
+          </div>
+          <div className="mt-3 space-y-1">
+            {files.map((x, i) => (
+              <div key={i} className="flex items-center gap-2 text-sm bg-white border border-navy-100 rounded-lg px-3 py-1.5">
+                <span className="text-navy-400 text-xs w-4">{i + 1}</span><span className="flex-1 truncate">{x.name}</span><span className="text-xs text-navy-400">{(x.size / 1024).toFixed(0)} KB</span>
+                <button onClick={() => setFiles(files.filter((_, j) => j !== i))} className="text-navy-400 hover:text-fire-600"><X size={14} /></button>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-3">
+          <div className="label">2 · Building details</div>
+          <div><label className="label">Applicant name *</label><input className="input" value={f.applicant} onChange={set('applicant')} /></div>
+          <div><label className="label">Building / project name *</label><input className="input" value={f.building_name} onChange={set('building_name')} /></div>
+          <div><label className="label">Address *</label><input className="input" value={f.address} onChange={set('address')} /></div>
+          <div><label className="label">Type of building (as in Goa Online) *</label>
+            <select className="input" value={f.establishment_category} onChange={set('establishment_category')}><option value="">Choose…</option>{Object.keys(rp.data?.categories || {}).map((c) => <option key={c}>{c}</option>)}</select></div>
+          <div className="grid grid-cols-3 gap-2">
+            <div><label className="label">Height (m)</label><input className="input" type="number" value={f.height_m} onChange={set('height_m')} /></div>
+            <div><label className="label">Floors</label><input className="input" type="number" value={f.floors} onChange={set('floors')} /></div>
+            <div><label className="label">Basements</label><input className="input" type="number" value={f.basements} onChange={set('basements')} /></div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div><label className="label">Fire station area</label><select className="input" value={f.station_id} onChange={set('station_id')}><option value="">—</option>{st.data?.filter((s) => !s.is_hq).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></div>
+            <div><label className="label">NOC type</label><select className="input" value={f.noc_type} onChange={set('noc_type')}><option value="initial">Initial</option><option value="final">Final</option><option value="renewal">Renewal</option></select></div>
+          </div>
+          <div><label className="label">Reference number (optional — created automatically)</label><input className="input" value={f.reference} onChange={set('reference')} placeholder="e.g. inward register no." /></div>
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.analyse_now} onChange={set('analyse_now')} />Start the AI check as soon as it is registered</label>
+        </div>
+      </div>
+      <ErrorBox msg={err} />
+      <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={!valid || busy} onClick={submit}>{busy ? 'Registering…' : '3 · Register application'}</button></div>
+    </Modal>
   )
 }

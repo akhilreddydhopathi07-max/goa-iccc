@@ -6,6 +6,8 @@ import { Spinner } from './components/ui'
 import './index.css'
 import { AuthProvider, useAuth } from './lib/auth'
 import { I18nProvider } from './lib/i18n'
+import { ModeProvider } from './lib/mode'
+import Help from './pages/Help'
 import Admin from './pages/Admin'
 import Assets from './pages/Assets'
 import CallLogger from './pages/CallLogger'
@@ -49,6 +51,7 @@ function Protected() {
         <Route path="/noc/:id" element={<NocDetail />} />
         <Route path="/risk" element={<Risk />} />
         <Route path="/admin" element={<Admin />} />
+        <Route path="/help" element={<Help />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </Layout>
@@ -58,6 +61,7 @@ function Protected() {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <I18nProvider>
+      <ModeProvider>
       <AuthProvider>
         <BrowserRouter>
           <Routes>
@@ -66,6 +70,7 @@ createRoot(document.getElementById('root')!).render(
           </Routes>
         </BrowserRouter>
       </AuthProvider>
+      </ModeProvider>
     </I18nProvider>
   </StrictMode>,
 )

@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from ..ai.llm import AIUnavailable, ai_enabled, complete_json
 from ..db import get_db
-from ..models import Document, MigrationBatch, Station, User
+from ..models import AiRun, Document, MigrationBatch, Station, User
+from ..ai.tracker import Tracker
 from ..security import audit, require_module
 from ..util import page, ser, sha256
 
@@ -20,7 +21,8 @@ EXTRACT_SYS = ("You digitise legacy records of Goa Fire & Emergency Services (re
 EXTRACT_PROMPT = """Record type hint: {rt}.
 Return JSON: {{"ocr_text": full transcription, "record_type": "personnel|maintenance|incident|inspection|procurement|other",
 "language": str, "fields": {{key: value}} (dates as YYYY-MM-DD; names, IDs, vehicle registration, station, amounts),
-"unreadable": [field names], "confidence": 0-1}}"""
+"unreadable": [field names], "confidence": 0-1,
+"evidence": {{field: exact text as written on the page that the value was read from}}}}"""
 
 
 @router.get("/stats")
@@ -88,8 +90,19 @@ def documents(q: str | None = None, record_type: str | None = None, status: str 
     return {"total": total, "items": [{**ser(d), "station_name": st.get(d.station_id)} for d in items]}
 
 
-def _ai_extract(data: bytes, mime: str, rt: str):
+DOC_STAGES = [
+    ("receive", "Document received", "The original file is stored unchanged with a fingerprint, so it can always be checked later."),
+    ("prepare", "Pages prepared", "Each page is turned into an image the AI can read."),
+    ("read", "AI reads the page", "The AI transcribes the page: typed or handwritten, English, Marathi, Konkani or Hindi."),
+    ("fields", "Fields picked out", "Dates, names, registration numbers and amounts are picked out, with the words they came from."),
+    ("verify", "Waiting for staff verification", "A staff member checks every field against the original before it goes into the system."),
+]
+
+
+def _ai_extract(data: bytes, mime: str, rt: str, tr: Tracker | None = None):
     if not ai_enabled():
+        if tr:
+            tr.skip("prepare", "AI not configured"); tr.skip("read", "AI not configured"); tr.skip("fields", "Manual indexing required")
         return None, None
     images = []
     if mime.startswith("image/"):
@@ -102,11 +115,24 @@ def _ai_extract(data: bytes, mime: str, rt: str):
                 break
             images.append((pg.get_pixmap(matrix=fitz.Matrix(1.6, 1.6)).tobytes("jpeg"), "image/jpeg"))
     else:
+        if tr:
+            tr.skip("prepare", "File type cannot be read by AI"); tr.skip("read", "—"); tr.skip("fields", "Manual indexing required")
         return None, None
+    if tr:
+        tr.step("prepare", {"Pages prepared": len(images), "Max pages read": 4})
+        tr.start("read")
     try:
         res, model = complete_json(EXTRACT_SYS, EXTRACT_PROMPT.format(rt=rt), images=images, max_tokens=3000)
+        if tr:
+            tr.done("read", {"Reader": model, "Language": res.get("language") or "—", "Characters transcribed": len(res.get("ocr_text") or ""),
+                             "Confidence": f"{round((res.get('confidence') or 0) * 100)}%"})
+            ev = res.get("evidence") or {}
+            tr.step("fields", {k: f"{v}" + (f'  ← "{ev[k]}"' if ev.get(k) else "") for k, v in (res.get("fields") or {}).items()}
+                    or {"Fields": "none found"}, note=("Unreadable: " + ", ".join(res.get("unreadable"))) if res.get("unreadable") else None)
         return res, model
-    except AIUnavailable:
+    except AIUnavailable as e:
+        if tr:
+            tr.fail("read", str(e))
         return None, None
 
 
@@ -120,22 +146,30 @@ async def upload(file: UploadFile = File(...), title: str = Form(...), record_ty
     mime = file.content_type or "application/octet-stream"
     d = Document(title=title, record_type=record_type, station_id=station_id, year=year, batch_id=batch_id,
                  filename=file.filename, mime=mime, size=len(data), checksum=sha256(data), content=data, created_by=u.username)
-    res, model = _ai_extract(data, mime, record_type)
+    db.add(d)
+    db.flush()
+    tr = Tracker(db, "M2", "document_ocr", f"Digitise: {title}", DOC_STAGES, entity="document", entity_id=d.id, user=u.username)
+    d.ai_run_id = tr.id
+    tr.step("receive", {"File": file.filename, "Type": mime, "Size": f"{len(data) / 1024:.0f} KB", "Fingerprint (SHA-256)": d.checksum[:16] + "…"})
+    res, model = _ai_extract(data, mime, record_type, tr)
+    if tr.run.status == "running":
+        tr.step("verify", {"Status": "Awaiting verification" if res else "Manual indexing needed"})
+        tr.finish("done", summary=f"{len((res or {}).get('fields') or {})} fields captured", model=model)
     if res:
         d.ocr_text, d.extracted, d.status = res.get("ocr_text"), {**res, "engine": model}, "extracted"
     else:
         d.extracted = {"engine": "none", "note": "AI extraction unavailable — manual indexing required"}
-    db.add(d)
-    db.flush()
     audit(db, u, "upload", "document", d.id, filename=file.filename)
     db.commit()
-    return ser(d)
+    return {**ser(d), "run": ser(tr.run)}
 
 
 @router.get("/documents/{did}")
 def doc(did: int, db: Session = Depends(get_db), u: User = Depends(M)):
-    d = db.get(Document, did) or (_ for _ in ()).throw(HTTPException(404))
-    return ser(d)
+    d = db.get(Document, did)
+    if not d:
+        raise HTTPException(404)
+    return {**ser(d), "run": ser(db.get(AiRun, d.ai_run_id)) if d.ai_run_id else None}
 
 
 @router.get("/documents/{did}/file")

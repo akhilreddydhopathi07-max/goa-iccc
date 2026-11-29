@@ -23,7 +23,9 @@ Return JSON with keys:
 incident_type (one of {types}), severity (low|medium|high|critical), location (as spoken, cleaned),
 landmark, nearest_station (one of the station names or null), persons_trapped (int or null),
 injuries_reported (int or null), caller_name, hazards (list of strings), summary (one sentence, English),
-missing_details (list of what the operator should still ask), confidence (0-1)."""
+missing_details (list of what the operator should still ask), confidence (0-1),
+evidence (object: for each of incident_type, severity, location, landmark, persons_trapped, caller_name that you filled,
+the exact words from the transcript that support it, copied verbatim)."""
 
 
 def extract(transcript: str, station_names: list[str]) -> dict:

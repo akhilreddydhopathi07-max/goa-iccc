@@ -1,7 +1,10 @@
 import { Brain, ClipboardCheck, Package, RefreshCw, Search, Truck, Wrench } from 'lucide-react'
 import { useState } from 'react'
 import GoaMap from '../components/GoaMap'
+import PageGuide from '../components/PageGuide'
+import PipelineTracker from '../components/PipelineTracker'
 import { AINote, Badge, Card, fmtD, fmtDT, inr, Modal, PageHeader, Spinner, Stat, Tabs, useApi } from '../components/ui'
+import { useMode } from '../lib/mode'
 import { api } from '../lib/api'
 import { useT } from '../lib/i18n'
 
@@ -15,6 +18,7 @@ export default function Assets() {
     <div>
       <PageHeader module="M4 · Equipment, Asset Management & AI Predictive Maintenance" title={t('nav_assets')}
         subtitle="Live register of every appliance and item of equipment. Unavailable assets are blocked from dispatch, and AI warns the workshop before a vehicle fails." />
+      <PageGuide id="M4" />
       {s && (
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
           <Stat tone="coast" icon={<Truck />} label="Appliances available" value={v.available || 0} sub={`${v.in_use || 0} in use · ${v.maintenance || 0} under maintenance`} />
@@ -84,7 +88,7 @@ function AssetModal({ id, onClose }: { id: number | null; onClose: () => void })
             {data.prediction && (
               <div className="rounded-xl bg-fire-50 border border-fire-100 p-3">
                 <div className="font-semibold text-fire-700">AI 30-day breakdown risk: {Math.round(data.prediction.risk_30d * 100)}% ({data.prediction.level})</div>
-                <div className="text-xs mt-1">Likely system: {data.prediction.likely_system || '—'} · {data.prediction.factors?.map((f: any) => f.factor).join(', ')}</div>
+                <div className="text-xs mt-1">{data.prediction.plain}</div><div className="text-xs mt-1 text-navy-500">Likely system: {data.prediction.likely_system || '—'}</div>
               </div>
             )}
             <div className="flex gap-2 pt-2"><button className="btn-coast btn-sm" onClick={() => inspect(true)}>Record inspection: pass</button><button className="btn-ghost btn-sm" onClick={() => inspect(false)}>Record: fail</button></div>
@@ -111,6 +115,8 @@ function AssetModal({ id, onClose }: { id: number | null; onClose: () => void })
 function PdM({ onChange }: { onChange: () => void }) {
   const { data, reload } = useApi<any>('/assets/predictions')
   const [busy, setBusy] = useState(false)
+  const { detailed } = useMode()
+  const runs = useApi<any[]>('/core/ai-runs?module=M4&limit=1', [busy])
   if (!data) return <Spinner />
   const m = data.model
   const review = async (id: number, action: string) => { await api.post(`/assets/predictions/${id}/review`, { action }); reload(); onChange() }
@@ -118,9 +124,10 @@ function PdM({ onChange }: { onChange: () => void }) {
     <div className="space-y-4">
       <AINote>
         <Brain size={14} className="mt-0.5 shrink-0" />
-        <span><b>{m.model_version}</b> · {m.method} Training rows {m.training_rows} · hold-out AUC {m.holdout_auc ?? '—'} · base 30-day breakdown rate {Math.round((m.base_breakdown_rate_30d || 0) * 100)}%. Alerts go to the workshop officer for review; the model never withdraws an appliance on its own.</span>
+        <span>{detailed ? <><b>{m.model_version}</b> · {m.method} Training rows {m.training_rows} · hold-out AUC {m.holdout_auc ?? '—'} · base 30-day breakdown rate {Math.round((m.base_breakdown_rate_30d || 0) * 100)}%.</> : <>The system studies each vehicle’s past repairs, age and use, and warns which ones may break down in the next 30 days.</>} Alerts go to the workshop officer; the model never takes a vehicle off the road by itself.</span>
         <button className="btn-ghost btn-sm ml-auto shrink-0" disabled={busy} onClick={async () => { setBusy(true); await api.post('/assets/predictions/retrain'); setBusy(false); reload() }}><RefreshCw size={12} />{busy ? 'Training…' : 'Retrain'}</button>
       </AINote>
+      {runs.data?.[0] && <PipelineTracker run={runs.data[0]} title="How the latest risk scores were produced" compact />}
       <Card pad={false}>
         <table className="w-full">
           <thead><tr><th className="th">Appliance</th><th className="th">Station</th><th className="th">Risk (30 d)</th><th className="th">Likely system</th><th className="th">Why</th><th className="th">Review</th></tr></thead>
@@ -130,7 +137,7 @@ function PdM({ onChange }: { onChange: () => void }) {
                 <td className="td"><b>{p.asset.code}</b> <span className="text-navy-400">{p.asset.category} · {p.asset.year}</span></td><td className="td">{p.asset.station}</td>
                 <td className="td"><div className="flex items-center gap-2"><div className="w-20 h-2 bg-navy-50 rounded-full overflow-hidden"><div className={p.level === 'high' ? 'bg-fire-600 h-full' : p.level === 'medium' ? 'bg-saffron-500 h-full' : 'bg-coast-500 h-full'} style={{ width: `${Math.min(100, p.risk_30d * 200)}%` }} /></div>{Math.round(p.risk_30d * 100)}%</div></td>
                 <td className="td">{p.likely_system || '—'}</td>
-                <td className="td text-xs">{p.factors?.map((f: any) => `${f.factor}: ${Number(f.value).toLocaleString('en-IN')}${f.unit ? ' ' + f.unit : ''} (fleet median ${Number(f.fleet_median).toLocaleString('en-IN')})`).join(' · ') || '—'}</td>
+                <td className="td text-xs">{!detailed ? p.plain : p.factors?.map((f: any) => `${f.factor}: ${Number(f.value).toLocaleString('en-IN')}${f.unit ? ' ' + f.unit : ''} (fleet median ${Number(f.fleet_median).toLocaleString('en-IN')})`).join(' · ') || '—'}</td>
                 <td className="td">{p.review_status === 'new' && p.level === 'low' ? <span className="text-xs text-navy-400">Monitor</span> : p.review_status === 'new' ? <div className="flex gap-1"><button className="btn-saffron btn-sm" onClick={() => review(p.id, 'schedule')}>Schedule</button><button className="btn-ghost btn-sm" onClick={() => review(p.id, 'dismiss')}>Dismiss</button></div> : <Badge v={p.review_status === 'scheduled' ? 'approved' : 'rejected'} label={p.review_status} />}</td>
               </tr>
             ))}

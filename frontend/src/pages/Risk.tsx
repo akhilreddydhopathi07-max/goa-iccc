@@ -2,7 +2,10 @@ import { AlertTriangle, Brain, CloudSun, RefreshCw, Send, ShieldCheck } from 'lu
 import { useState } from 'react'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import GoaMap, { RISK_COLOR } from '../components/GoaMap'
+import PageGuide from '../components/PageGuide'
+import PipelineTracker from '../components/PipelineTracker'
 import { AINote, Badge, Card, fmtD, fmtDT, PageHeader, Spinner, Stat, Tabs, useApi } from '../components/ui'
+import { useMode } from '../lib/mode'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useT } from '../lib/i18n'
@@ -17,6 +20,8 @@ export default function Risk() {
   const [day, setDay] = useState(0)
   const [station, setStation] = useState('Margao')
   const [busy, setBusy] = useState(false)
+  const { detailed } = useMode()
+  const runs = useApi<any[]>('/core/ai-runs?module=M9&limit=1', [data?.run?.id])
   if (!data) return <Spinner label="Loading risk model…" />
   const m = data.run.metrics
   const dayKey = data.days[day]
@@ -28,14 +33,16 @@ export default function Risk() {
     <div>
       <PageHeader module="M9 · AI Fire Incident Prediction & Early Warning" title={t('nav_risk')}
         subtitle="Where and when fire risk is rising across Goa: incident history, weather, seasonality and festival patterns, with every warning approved by an authorised officer."
-        actions={<button className="btn-navy" disabled={busy} onClick={async () => { setBusy(true); await api.post('/risk/run'); setBusy(false); reload() }}><RefreshCw size={16} />{busy ? 'Training & forecasting…' : 'Re-run model'}</button>} />
+        actions={<button className="btn-navy" disabled={busy} onClick={async () => { setBusy(true); await api.post('/risk/run'); setBusy(false); reload() }}><RefreshCw size={16} />{busy ? 'Training & forecasting…' : 'Update forecast'}</button>} />
+      <PageGuide id="M9" />
+      {runs.data?.[0] && <div className="mb-6"><PipelineTracker run={runs.data[0]} title="How this forecast was produced" compact /></div>}
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
         <Stat tone="fire" icon={<AlertTriangle />} label="High-risk jurisdictions today" value={st.filter((s: any) => ['high', 'very_high'].includes(s.level)).length} sub={`of ${st.length} stations`} />
         <Stat tone="saffron" icon={<Brain />} label="Expected fires today" value={st.reduce((a: number, s: any) => a + s.expected_incidents, 0).toFixed(1)} sub="Statewide, all fire types" />
-        <Stat tone="navy" icon={<ShieldCheck />} label="Top-20% capture (hold-out)" value={`${Math.round(m.top20_capture * 100)}%`} sub={`Seasonal baseline ${Math.round(m.top20_capture_baseline * 100)}%`} />
+        <Stat tone="navy" icon={<ShieldCheck />} label={detailed ? 'Top-20% capture (hold-out)' : 'How well it predicted'} value={`${Math.round(m.top20_capture * 100)}%`} sub={detailed ? `Seasonal baseline ${Math.round(m.top20_capture_baseline * 100)}%` : `of past fires fell on its busiest-predicted days (simple average: ${Math.round(m.top20_capture_baseline * 100)}%)`} />
         <Stat tone="coast" icon={<CloudSun />} label="Weather source" value={data.run.weather_source.includes('Open-Meteo') ? 'Live' : 'Climatology'} sub={data.run.weather_source} />
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'map', label: 'Risk map' }, { id: 'station', label: 'Station forecast' }, { id: 'season', label: 'Seasonal patterns' }, { id: 'buildings', label: 'Building risk' }, { id: 'warn', label: 'Early warnings' }, { id: 'signals', label: 'Public signals' }, { id: 'model', label: 'Model' }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'map', label: 'Risk map' }, { id: 'station', label: 'Station forecast' }, { id: 'season', label: 'Seasonal patterns' }, { id: 'buildings', label: 'Building risk' }, { id: 'warn', label: 'Early warnings' }, { id: 'signals', label: 'Public signals' }, ...(detailed ? [{ id: 'model', label: 'Model' }] : [])]} />
       {tab === 'map' && (
         <div className="grid xl:grid-cols-3 gap-6">
           <Card className="xl:col-span-2" title="GIS risk map by station jurisdiction"
@@ -48,7 +55,7 @@ export default function Risk() {
             {[...dayScores].sort((a: any, b: any) => b.expected_incidents - a.expected_incidents).map((s: any) => (
               <div key={s.name} className="py-2 border-b border-navy-50 last:border-0">
                 <div className="flex items-center gap-2"><b className="text-sm">{s.name}</b><Badge v={s.level} /><span className="ml-auto text-xs text-navy-400">{Math.round(s.probability * 100)}%</span></div>
-                <div className="text-[11px] text-navy-500">{s.factors?.join(' · ')} {s.likely_type && `· likely ${s.likely_type}`}</div>
+                <div className="text-[11px] text-navy-500">{detailed ? <>{s.factors?.join(' · ')} {s.likely_type && `· likely ${s.likely_type}`}</> : s.plain}</div>
               </div>
             ))}
           </Card>

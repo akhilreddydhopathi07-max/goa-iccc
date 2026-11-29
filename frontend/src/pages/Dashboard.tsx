@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import GoaMap, { READY_COLOR, RISK_COLOR } from '../components/GoaMap'
+import PageGuide from '../components/PageGuide'
 import { ago, Badge, Card, PageHeader, Spinner, Stat, Tabs, useApi } from '../components/ui'
 import { useT } from '../lib/i18n'
 
@@ -41,6 +42,8 @@ export default function Dashboard() {
       <PageHeader module="M7 · Command Dashboard & Performance Analytics" title={t('nav_dashboard')}
         subtitle="Live statewide picture of incidents, crew and appliance readiness, and response performance across 16 stations and 3 zones."
         actions={<><Link to="/calls" className="btn-primary"><Flame size={16} />{t('new_incident')}</Link><button className="btn-ghost" onClick={() => window.print()}><Printer size={16} />Report</button></>} />
+      <PageGuide id="M7" />
+      <Briefing o={o} />
 
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
         <Stat tone="fire" icon={<Flame />} label={t('active_incidents')} value={o.active_incidents.length}
@@ -147,4 +150,22 @@ export default function Dashboard() {
 
 function Legend2({ c, l }: { c: string; l: string }) {
   return <span className="flex items-center gap-1.5 capitalize"><span className="h-2.5 w-2.5 rounded-full" style={{ background: c }} />{l}</span>
+}
+
+function Briefing({ o }: { o: any }) {
+  const risky = o.stations.filter((s: any) => ['high', 'very_high'].includes(s.risk_today)).map((s: any) => s.name)
+  const stretched = o.stations.filter((s: any) => !s.is_hq && s.readiness !== 'green').map((s: any) => s.name)
+  const big = o.active_incidents.filter((i: any) => i.level >= 2)
+  const lines = [
+    o.active_incidents.length ? `${o.active_incidents.length} incident(s) are active${big.length ? `, ${big.length} of them Level II or above (${big.map((i: any) => i.station).join(', ')})` : ''}.` : 'No incident is active right now.',
+    stretched.length ? `${stretched.join(', ')} ${stretched.length > 1 ? 'are' : 'is'} stretched — few appliances or crew free.` : 'Every station has appliances and crew available.',
+    risky.length ? `Fire risk is high today around ${risky.join(', ')}.` : 'Fire risk is normal across Goa today.',
+    o.noc_pending ? `${o.noc_pending} NOC application(s) are waiting for review.` : '',
+  ].filter(Boolean)
+  return (
+    <div className="card p-5 mb-6 border-l-4 border-l-fire-500">
+      <div className="label">Right now, in plain words</div>
+      <ul className="text-[15px] text-navy-800 space-y-1">{lines.map((l) => <li key={l}>• {l}</li>)}</ul>
+    </div>
+  )
 }

@@ -1,6 +1,7 @@
 import { ArrowUpCircle, Camera, MessageSquare, Printer, Radio, Truck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
+import PageGuide from '../components/PageGuide'
 import { Badge, Card, ErrorBox, fmtDT, inr, Modal, PageHeader, Spinner, useApi } from '../components/ui'
 import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
@@ -15,6 +16,8 @@ export default function IncidentDetail() {
   const { data: i, reload } = useApi<any>(`/incidents/${id}`, [id])
   const [err, setErr] = useState<string | null>(null)
   const [disp, setDisp] = useState(false)
+  const [esc, setEsc] = useState(false)
+  const [escReason, setEscReason] = useState('')
   const [msg, setMsg] = useState('')
   const [outcome, setOutcome] = useState<any>(null)
   const [media, setMedia] = useState<Record<number, string>>({})
@@ -34,10 +37,18 @@ export default function IncidentDetail() {
         actions={<>
           {isActive && <button className="btn-primary" onClick={() => setDisp(true)}><Truck size={16} />Dispatch / reinforce</button>}
           {isActive && NEXT[i.status] && <button className="btn-navy" onClick={() => act(() => api.post(`/incidents/${id}/status`, { status: NEXT[i.status] }))}>Mark {NEXT[i.status].replace('_', ' ')}</button>}
-          {isActive && i.level < 4 && <button className="btn-ghost" onClick={() => { const r = prompt('Reason for escalation'); if (r) act(() => api.post(`/incidents/${id}/escalate`, { level: i.level + 1, reason: r })) }}><ArrowUpCircle size={16} />Escalate</button>}
+          {isActive && i.level < 4 && <button className="btn-ghost" onClick={() => setEsc(true)}><ArrowUpCircle size={16} />Escalate</button>}
           <button className="btn-ghost" onClick={() => window.print()}><Printer size={16} />Report</button>
         </>} />
       <ErrorBox msg={err} />
+      <PageGuide id="M5" />
+      <Stepper i={i} onNext={() => NEXT[i.status] && (i.status === 'received' ? setDisp(true) : act(() => api.post(`/incidents/${id}/status`, { status: NEXT[i.status] })))} />
+      <Modal open={esc} onClose={() => setEsc(false)} title={`Escalate to Level ${LV[Math.min(3, i.level)]}`}>
+        <p className="text-sm text-navy-600 mb-3">Level {LV[Math.min(3, i.level)]} alerts {i.level + 1 >= 3 ? 'the Director, Deputy Director, Divisional Officer and all Station Fire Officers' : 'the Zonal Control Room, HQ and senior officers'}. Give the reason in one line.</p>
+        <input className="input" autoFocus value={escReason} onChange={(e) => setEscReason(e.target.value)} placeholder="e.g. fire spreading to adjoining shops" />
+        <div className="flex justify-end gap-2 mt-4"><button className="btn-ghost" onClick={() => setEsc(false)}>Cancel</button>
+          <button className="btn-primary" disabled={!escReason} onClick={() => act(async () => { await api.post(`/incidents/${id}/escalate`, { level: i.level + 1, reason: escReason }); setEsc(false); setEscReason('') })}>Escalate</button></div>
+      </Modal>
       <div className="grid xl:grid-cols-3 gap-6 mt-2">
         <div className="xl:col-span-2 space-y-6">
           <Card>
@@ -126,6 +137,33 @@ export default function IncidentDetail() {
         </div>
       </div>
       <DispatchModal open={disp} onClose={() => setDisp(false)} id={id!} onDone={() => { setDisp(false); reload() }} />
+    </div>
+  )
+}
+
+const STEPS: [string, string, string][] = [
+  ['received', 'Call logged', 'Next: send the nearest free appliance.'],
+  ['dispatched', 'Appliance dispatched', 'Next: mark "en route" when the crew leaves.'],
+  ['en_route', 'On the way', 'Next: mark "on scene" when the crew arrives.'],
+  ['on_scene', 'On scene', 'Next: mark "under control" when the fire is controlled.'],
+  ['under_control', 'Under control', 'Next: close the incident when the crew leaves the site.'],
+  ['closed', 'Closed', 'Next: fill in the outcome and validate the report.'],
+]
+const NEXT_LABEL: Record<string, string> = { received: 'Dispatch now', dispatched: 'Mark en route', en_route: 'Mark on scene', on_scene: 'Mark under control', under_control: 'Close incident' }
+
+function Stepper({ i, onNext }: { i: any; onNext: () => void }) {
+  const cur = STEPS.findIndex((s) => s[0] === i.status)
+  return (
+    <div className="card p-4 mb-4 no-print">
+      <div className="grid grid-cols-6 gap-2">
+        {STEPS.map(([k, l], n) => (
+          <div key={k} className={`rounded-xl px-2 py-2 text-center text-xs font-semibold border ${n < cur ? 'bg-coast-50 border-coast-100 text-coast-700' : n === cur ? 'bg-saffron-50 border-saffron-200 text-saffron-700' : 'bg-white border-navy-100 text-navy-300'}`}>{n < cur ? '✓ ' : ''}{l}</div>
+        ))}
+      </div>
+      <div className="flex items-center gap-3 mt-3">
+        <div className="text-sm text-navy-700 flex-1"><b>Now:</b> {STEPS[cur]?.[1]}. {STEPS[cur]?.[2]}</div>
+        {NEXT_LABEL[i.status] && <button className="btn-primary" onClick={onNext}>{NEXT_LABEL[i.status]}</button>}
+      </div>
     </div>
   )
 }
