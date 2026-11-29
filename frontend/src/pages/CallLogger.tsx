@@ -97,7 +97,7 @@ export default function CallLogger() {
             <ErrorBox msg={err} />
             <AINote>
               <Sparkles size={14} className="mt-0.5 shrink-0" />
-              <span>Speech-to-text: <b>{health.data?.ai.speech_to_text ? 'enabled' : 'not configured'}</b> · Extraction: <b>{health.data?.ai.claude ? health.data.ai.claude_model : 'rule-based fallback (no AI key)'}</b>. Konkani, Marathi, Hindi and English calls supported; original audio and transcript are kept separately.</span>
+              <span>Speech-to-text: <b>{health.data?.ai.speech_to_text ? `OpenAI ${health.data.ai.stt_model}` : 'not configured'}</b> · Extraction: <b>{health.data?.ai.llm ? `OpenAI ${health.data.ai.fast_model}` : 'rule-based fallback (no AI key)'}</b>. Konkani, Marathi, Hindi and English calls supported; original audio and transcript are kept separately.</span>
             </AINote>
           </div>
         </Card>

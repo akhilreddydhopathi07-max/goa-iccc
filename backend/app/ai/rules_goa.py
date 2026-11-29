@@ -30,7 +30,7 @@ OCCUPANCY_NAMES = {
     "G": "Industrial", "H": "Storage", "J": "Hazardous",
 }
 
-# Parameters Claude extracts from plans (name -> definition, unit)
+# Parameters the AI extracts from plans (name -> definition, unit)
 PARAMETERS = {
     "building_height_m": ("Height of building from ground level to top of highest occupiable floor/terrace", "m"),
     "num_floors": ("Number of floors above ground including ground floor", "count"),

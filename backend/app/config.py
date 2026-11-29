@@ -11,10 +11,10 @@ class Settings(BaseSettings):
     jwt_minutes: int = 720
     demo_mode: bool = True  # seeds synthetic data and shows demo logins
 
-    anthropic_api_key: str | None = None
-    anthropic_model: str = "claude-sonnet-4-5"
     openai_api_key: str | None = None
-    stt_model: str = "whisper-1"
+    openai_model: str = "gpt-5.4"            # vision: NOC plan analysis, document OCR
+    openai_fast_model: str = "gpt-5.4-mini"  # call transcript extraction
+    stt_model: str = "gpt-4o-transcribe"     # speech-to-text (use whisper-1 for language detection + duration)
 
     cors_origins: str = "*"
     weather_provider: str = "open-meteo"  # interim until IMD API access is granted

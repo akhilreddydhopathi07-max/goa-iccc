@@ -9,19 +9,19 @@ and AI-based Fire Incident Prediction System"). This is a demonstration build wi
 | Module | What it does | RFP |
 | --- | --- | --- |
 | M1 Platform Core & Governance | JWT sign-in, TOTP MFA, 10 roles with station scoping, 4 languages, integration hub, audit trail, notifications, SLA monitor, backup/restore tests | 2.1.1, 2.1.2, 2.2, 2.3 |
-| M2 Digitisation & DMS | Migration batches, scan upload, Claude-vision OCR/field extraction, verification workbench, full-text search, checksums | 2.1.1 |
+| M2 Digitisation & DMS | Migration batches, scan upload, GPT vision OCR/field extraction, verification workbench, full-text search, checksums | 2.1.1 |
 | M3 Personnel | HRMS sync (simulated), duty board, duty status, attendance, leave workflow, training and certification | 2.1.1 |
 | M4 Assets & Predictive Maintenance | 73-appliance fleet + equipment, status engine, dispatch blocking, work orders, inspections, procurement, heat map, gradient-boosting breakdown-risk model | 2.1.1 |
-| M5 Incidents & AI Call Logger | Record/upload call → Whisper STT → Claude extraction → operator confirms; dispatch with nearest-resource ranking, Level I–IV escalation, timeline, comms log, media, reports | 2.1.2 |
+| M5 Incidents & AI Call Logger | Record/upload call → OpenAI speech-to-text → GPT extraction → operator confirms; dispatch with nearest-resource ranking, Level I–IV escalation, timeline, comms log, media, reports | 2.1.2 |
 | M6 Field Mobile App | Phone-first crew app: dispatch acknowledgement, status, photos, field notes, duty, appliance checks, leave | 2.1.1, 2.1.2 |
 | M7 Command Dashboard | Live map (readiness / risk layers), active incidents, KPIs (response, control, casualty-free), station comparison, monthly trends | 2.1.1, 2.1.2 |
-| M8 AI Fire NOC | Goa Online connector (simulated), plan viewer, 7-stage AI pipeline (Claude vision, text-layer fallback), Goa rule-pack, finding-level officer review, return to portal, revision diff | 2.1.3 |
+| M8 AI Fire NOC | Goa Online connector (simulated), plan viewer, 7-stage AI pipeline (GPT vision, text-layer fallback), Goa rule-pack, finding-level officer review, return to portal, revision diff | 2.1.3 |
 | M9 Fire Risk Prediction | Poisson gradient boosting per station-day (weather, dry spell, season, festivals, recent activity), 7-day forecast, GIS map, building risk, early-warning approval workflow, social signals | 2.1.4 |
 
 ## Stack
 
 React 19 + Vite + TypeScript + Tailwind (light GFS theme) · FastAPI · SQLAlchemy 2 · PostgreSQL ·
-scikit-learn · PyMuPDF · Anthropic Claude (vision + extraction) · OpenAI Whisper (speech-to-text) · Leaflet/OSM · Recharts.
+scikit-learn · PyMuPDF · OpenAI (GPT-5.4 vision + extraction, gpt-4o-transcribe speech-to-text) · Leaflet/OSM · Recharts.
 
 ## Run locally
 
@@ -44,9 +44,10 @@ One service built from the `Dockerfile` (frontend served by FastAPI) + a Railway
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
 | `JWT_SECRET` | long random string |
 | `DEMO_MODE` | `true` (seeds synthetic Goa data on first start) |
-| `ANTHROPIC_API_KEY` | enables Claude plan analysis, document OCR, call extraction |
-| `ANTHROPIC_MODEL` | optional, default `claude-sonnet-4-5` |
-| `OPENAI_API_KEY` | enables Whisper speech-to-text for the call logger |
+| `OPENAI_API_KEY` | enables all AI: NOC plan vision, document OCR, call extraction, speech-to-text |
+| `OPENAI_MODEL` | optional, default `gpt-5.4` (vision) |
+| `OPENAI_FAST_MODEL` | optional, default `gpt-5.4-mini` (call extraction) |
+| `STT_MODEL` | optional, default `gpt-4o-transcribe` |
 
 Health check: `/api/status` (reports seeding/training progress; ready in ~1–2 minutes on first boot).
 

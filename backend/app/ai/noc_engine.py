@@ -35,7 +35,7 @@ def _render(plan: PlanFile, max_pages=6) -> list[tuple[bytes, str]]:
 
 
 def text_layer_extract(plan: PlanFile) -> tuple[dict, dict]:
-    """Fallback when Claude is unavailable: read values printed in a digital (vector) PDF's text layer.
+    """Fallback when AI vision is unavailable: read values printed in a digital (vector) PDF's text layer.
     Scanned plans have no text layer and stay not-assessable until AI vision is enabled."""
     import re
     if plan.mime != "application/pdf":
@@ -151,9 +151,9 @@ def run_analysis(analysis_id: int):
             tl, tq = text_layer_extract(plan)
             if tl:
                 extracted, quality = tl, {**quality, **tq}
-                a.model = "text-layer extraction (Claude vision not configured)"
+                a.model = "text-layer extraction (AI vision unavailable)"
             elif not a.model:
-                a.model = "fallback (ANTHROPIC_API_KEY not configured — declared data only)"
+                a.model = "fallback (OPENAI_API_KEY not configured — declared data only)"
         # fall back to declared values where drawings gave nothing
         for key, val in (("building_height_m", app.height_m), ("num_floors", app.floors), ("num_basements", app.basements)):
             if (extracted.get(key) or {}).get("value") is None and val is not None:

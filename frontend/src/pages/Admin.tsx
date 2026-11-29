@@ -19,7 +19,7 @@ export default function Admin() {
           <Stat tone="coast" icon={<Activity />} label="Availability (last hour)" value={`${d.availability_pct}%`} sub={`Target ≥ ${d.sla.uptime_target}% · ${d.requests_last_hour} requests`} />
           <Stat tone="navy" icon={<Server />} label="App p95 response" value={`${d.app_p95_ms} ms`} sub={`Target < ${d.sla.app_response_s} s · DB ${d.db_query_ms} ms (< ${d.sla.db_query_s} s)`} />
           <Stat tone="saffron" icon={<DatabaseBackup />} label="Backup success" value={`${d.backup_success_pct}%`} sub={`Target ${d.sla.backup_success_pct}%`} />
-          <Stat tone="fire" icon={<ShieldCheck />} label="AI services" value={d.ai.claude ? 'Claude on' : 'Claude off'} sub={`Speech-to-text ${d.ai.speech_to_text ? 'on' : 'off'} · ${d.environment}`} />
+          <Stat tone="fire" icon={<ShieldCheck />} label="AI services" value={d.ai.llm ? 'OpenAI on' : 'AI off'} sub={`${d.ai.vision_model || '—'} · STT ${d.ai.stt_model || 'off'} · ${d.environment}`} />
         </div>
       )}
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'health', label: 'Service levels' }, { id: 'int', label: 'Integration hub' }, { id: 'users', label: 'Users & roles' }, { id: 'audit', label: 'Audit trail' }, { id: 'backup', label: 'Backup & DR' }, { id: 'mfa', label: 'My security' }]} />

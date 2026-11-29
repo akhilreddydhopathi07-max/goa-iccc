@@ -30,7 +30,7 @@ def extract(transcript: str, station_names: list[str]) -> dict:
     if ai_enabled():
         try:
             data, model = complete_json(SYSTEM, PROMPT.format(t=transcript, stations=", ".join(station_names),
-                                                              types=", ".join(INCIDENT_TYPES)), max_tokens=1200)
+                                                              types=", ".join(INCIDENT_TYPES)), max_tokens=1200, fast=True)
             data["engine"] = model
             return data
         except AIUnavailable:

@@ -167,7 +167,9 @@ def health(db: Session = Depends(get_db), u: User = Depends(current_user)):
         "sla": {"uptime_target": 99.5, "app_response_s": 3, "db_query_s": 2, "mobile_load_s": 5, "critical_support_h": 4,
                 "backup_success_pct": 100, "security_incident_h": 1},
         "backup_success_pct": round(100 * sum(b.status == "success" for b in backups) / max(1, len(backups)), 1),
-        "ai": {"claude": ai_enabled(), "claude_model": s.anthropic_model if ai_enabled() else None, "speech_to_text": stt_enabled()},
+        "ai": {"llm": ai_enabled(), "provider": "OpenAI", "vision_model": s.openai_model if ai_enabled() else None,
+               "fast_model": s.openai_fast_model if ai_enabled() else None, "speech_to_text": stt_enabled(),
+               "stt_model": s.stt_model if stt_enabled() else None},
         "environment": "demo (synthetic data)" if s.demo_mode else "production",
     }
 
