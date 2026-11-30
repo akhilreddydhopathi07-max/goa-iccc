@@ -11,7 +11,11 @@ const SAMPLES = [
   'Hello fire brigade? There is smoke coming from the second floor flat in Shanti Nagar building near Aquem church, Margao. Old lady is inside, she cannot come down. Please hurry!',
   'Saheb, Mapusa market madhe ek dukanala aag lagli aahe, cylinder pan aahe aat, lok ghabarle aahet. Shetye general store javal.',
   'Calling from Verna industrial estate, plot L-24, there is a chemical drum fire in the godown, black smoke, two workers coughing.',
+  'हॅलो, फायर ब्रिगेड? कळंगूट बीच रोडार एका हॉटेलाच्या किचनांत उजो लागला. भितर दोन कामगार आसात. बेगीन या!',
+  'हैलो, फायर ब्रिगेड? पणजी के अठारह जून रोड पर म्युनिसिपल मार्केट में दुकानों में आग लगी है, गैस सिलेंडर भी हैं। जल्दी आइए!',
 ]
+const SAMPLE_LANG = ['English', 'Marathi', 'English', 'Konkani', 'Hindi']
+const LANG_OPTS: [string, string][] = [['', 'Auto-detect'], ['en', 'English'], ['kok', 'Konkani'], ['mr', 'Marathi'], ['hi', 'Hindi']]
 
 export default function CallLogger() {
   const nav = useNavigate()
@@ -21,6 +25,8 @@ export default function CallLogger() {
   const health = useApi<any>('/core/health')
   const [text, setText] = useState('')
   const [phone, setPhone] = useState('')
+  const [lang, setLang] = useState('')
+  const [ref112, setRef112] = useState('')
   const [call, setCall] = useState<any>(null)
   const [form, setForm] = useState<any>(null)
   const [busy, setBusy] = useState(false)
@@ -37,7 +43,7 @@ export default function CallLogger() {
     setForm({
       incident_type: x.incident_type || 'Other emergency', severity: x.severity || 'medium', location: x.location || '', landmark: x.landmark || '',
       station_id: x.station_id || stations.data?.find((s) => !s.is_hq)?.id, persons_trapped: x.persons_trapped ?? '', caller_name: x.caller_name || '',
-      caller_phone: c.caller_phone || phone, description: x.summary || c.transcript, call_id: c.id,
+      caller_phone: c.caller_phone || phone, description: x.summary || c.transcript, call_id: c.id, ref_112: c.ref_112 || ref112 || null, call_language: c.language || lang || null,
     })
     recent.reload()
   }
@@ -50,13 +56,15 @@ export default function CallLogger() {
     { key: 'ready', label: 'Ready for operator confirmation', plain: 'The operator checks and confirms.', status: 'pending' }] })
   const analyseText = async () => {
     setBusy(true); setErr(null); pending('Saving the typed transcript…')
-    try { applyCall(await api.post('/incidents/calls/text', { transcript: text, caller_phone: phone || null })) } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
+    try { applyCall(await api.post('/incidents/calls/text', { transcript: text, caller_phone: phone || null, language: lang || null, ref_112: ref112 || null })) } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
   }
   const sendAudio = async (blob: Blob, name: string) => {
     setBusy(true); setErr(null); pending('Uploading the recording…')
     const f = new FormData()
     f.append('file', blob, name)
     if (phone) f.append('caller_phone', phone)
+    if (lang) f.append('language', lang)
+    if (ref112) f.append('ref_112', ref112)
     try {
       const c = await api.upload('/incidents/calls/audio', f)
       if (c.ai_status === 'stt_unavailable') setErr('Call recorded. Speech-to-text key not configured yet — type the details or paste the transcript.')
@@ -101,12 +109,18 @@ export default function CallLogger() {
             </label>
             <input className="input !w-44" placeholder="Caller phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
+          <div className="grid grid-cols-2 gap-2 mb-4">
+            <div><label className="label">Caller’s language</label><select className="input" value={lang} onChange={(e) => setLang(e.target.value)}>{LANG_OPTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
+            <div><label className="label">112 reference (if transferred from 112)</label><input className="input" placeholder="ERSS-GA-…" value={ref112} onChange={(e) => setRef112(e.target.value)} /></div>
+          </div>
           <label className="label">Transcript (from speech-to-text, or typed by the operator)</label>
           <textarea className="input h-36" value={text} onChange={(e) => setText(e.target.value)} placeholder="Caller says…" />
           <div className="flex flex-wrap gap-2 mt-2">
-            {SAMPLES.map((s, i) => <button key={i} className="chip bg-navy-50 text-navy-600 hover:bg-navy-100" onClick={() => setText(s)}>Sample call {i + 1}</button>)}
+            {SAMPLES.map((s, i) => <button key={i} className="chip bg-navy-50 text-navy-600 hover:bg-navy-100" onClick={() => setText(s)}>Sample {i + 1} · {SAMPLE_LANG[i]}</button>)}
           </div>
           <button className="btn-navy mt-4" disabled={!text || busy} onClick={analyseText}><Sparkles size={16} />{busy ? 'Analysing…' : 'Analyse with AI'}</button>
+          {call && (call.language || x.language) && <div className="mt-3 text-xs"><span className="chip bg-navy-600 text-white">Caller’s language: {({ en: 'English', kok: 'Konkani', mr: 'Marathi', hi: 'Hindi', mixed: 'Mixed' } as any)[x.language || call.language] || x.language || call.language}</span>{call.ref_112 && <span className="chip bg-navy-50 text-navy-700 ml-1">112 ref {call.ref_112}</span>}</div>}
+          {x.translation_en && <div className="mt-2 rounded-xl bg-coast-50 border border-coast-100 p-3 text-sm"><div className="label !mb-0">English translation (AI)</div>{x.translation_en}</div>}
           {call?.transcript && x.evidence && (
             <div className="mt-4">
               <div className="label">Where each detail came from (highlighted words)</div>

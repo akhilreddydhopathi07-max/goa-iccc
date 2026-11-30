@@ -39,7 +39,7 @@ def applications(status: str | None = None, db: Session = Depends(get_db), u: Us
     for a in q.order_by(NocApplication.priority.asc(), NocApplication.received_at.desc()):
         an = _latest(db, a.id)
         out.append({**ser(a), "station_name": st.get(a.station_id), "summary": an.summary if an else None,
-                    "analysis_status": an.status if an else None})
+                    "analysis_status": an.status if an else None, "versions": db.query(PlanFile).filter_by(application_id=a.id).count()})
     return out
 
 
@@ -73,11 +73,15 @@ def sync_from_portal(db: Session = Depends(get_db), u: User = Depends(M)):
                        building_name=sp["name"], address=f"Survey No. {sp['survey']}, {sp['village']}, Goa", station_id=st.id,
                        lat=st.lat, lon=st.lon, height_m=sp["height"], floors=sp["floors"], basements=sp["basements"],
                        plot_area_sqm=sp["plot"], status="received", due_by=date.today() + timedelta(days=10))
+    a.original_values = {"establishment_category": a.establishment_category, "height_m": a.height_m, "floors": a.floors,
+                         "basements": a.basements, "mixed_uses": [], "source": "Goa Online (as submitted)"}
     db.add(a)
     db.flush()
+    import fitz
     pdf = make_plan_pdf(sp)
-    db.add(PlanFile(application_id=a.id, version=1, filename=f"plans_{n}_v1.pdf", mime="application/pdf", size=len(pdf), pages=3,
-                    checksum=sha256(pdf), content=pdf))
+    db.add(PlanFile(application_id=a.id, version=1, filename=f"plans_{n}_v1.pdf", mime="application/pdf", size=len(pdf),
+                    pages=len(fitz.open(stream=pdf, filetype="pdf")), checksum=sha256(pdf), content=pdf,
+                    channel="goa_online", uploaded_by="Goa Online", note="Plan set as submitted on Goa Online"))
     i = db.query(Integration).filter_by(code="GOA_ONLINE").first()
     i.last_sync, i.records_last_sync, i.message = datetime.utcnow(), 1, f"Received {a.portal_ref} (simulated connector)"
     db.add(IntegrationLog(integration_code="GOA_ONLINE", outcome="ok", records=1, message=i.message))
@@ -120,11 +124,16 @@ async def manual_application(bg: BackgroundTasks, files: list[UploadFile] = File
                              station_id: int | None = Form(None), height_m: float | None = Form(None), floors: int | None = Form(None),
                              basements: int | None = Form(None), plot_area_sqm: float | None = Form(None),
                              noc_type: str = Form("initial"), reference: str | None = Form(None), analyse_now: bool = Form(True),
+                             mixed_uses: str | None = Form(None), intake_reason: str = Form("Counter submission"),
+                             portal_link_ref: str | None = Form(None),
                              db: Session = Depends(get_db), u: User = Depends(M)):
     """V2: register an application received outside Goa Online (counter, email, physical file) with its plans."""
     occ = rules_goa.CATEGORY_TO_OCCUPANCY.get(establishment_category)
     if not occ:
         raise HTTPException(400, "Choose an establishment category from the list")
+    mixed = [m.strip() for m in (mixed_uses or "").split("|") if m.strip()]
+    if any(m not in rules_goa.CATEGORY_TO_OCCUPANCY for m in mixed):
+        raise HTTPException(400, "Mixed uses must be chosen from the building-type list")
     blobs = []
     for f in files:
         data = await f.read()
@@ -149,12 +158,16 @@ async def manual_application(bg: BackgroundTasks, files: list[UploadFile] = File
                        occupancy_class=occ, building_name=building_name, address=address, station_id=station_id,
                        lat=st.lat if st else None, lon=st.lon if st else None, height_m=height_m, floors=floors, basements=basements,
                        plot_area_sqm=plot_area_sqm, status="received", source="manual", received_by=u.username, assigned_to=u.username,
-                       due_by=date.today() + timedelta(days=15))
+                       due_by=date.today() + timedelta(days=15), mixed_uses=mixed, intake_reason=intake_reason,
+                       portal_link_ref=(portal_link_ref or "").strip() or None)
+    a.original_values = {"establishment_category": establishment_category, "height_m": height_m, "floors": floors, "basements": basements,
+                         "mixed_uses": mixed, "source": f"Staff upload by {u.username} ({intake_reason})"}
     db.add(a)
     db.flush()
     name = blobs[0][2] if len(blobs) == 1 else f"{building_name.replace(' ', '_')}_plans_combined.pdf"
     db.add(PlanFile(application_id=a.id, version=1, filename=name, mime="application/pdf", size=len(merged), pages=pages,
-                    checksum=sha256(merged), content=merged))
+                    checksum=sha256(merged), content=merged, channel="staff_upload", uploaded_by=u.username,
+                    note=f"{len(blobs)} file(s): " + ", ".join(b[2] for b in blobs)))
     audit(db, u, "manual_application", "noc_application", a.id, files=[b[2] for b in blobs], pages=pages)
     an = None
     if analyse_now:
@@ -176,7 +189,8 @@ def application(aid: int, db: Session = Depends(get_db), u: User = Depends(M)):
     findings = db.query(NocFinding).filter_by(analysis_id=latest.id).all() if latest else []
     sev = {"high": 0, "medium": 1, "low": 2}
     res = {"fail": 0, "not_assessable": 1, "pass": 2}
-    findings.sort(key=lambda f: (res[f.result], sev[f.severity], f.group))
+    res["needs_info"] = 1
+    findings.sort(key=lambda f: (res[f.officer_result or f.result], sev[f.severity], f.group))
     diff = None
     done = [x for x in analyses if x.status == "done"]
     if len(done) >= 2 and done[0].plan_version != done[1].plan_version:
@@ -186,31 +200,152 @@ def application(aid: int, db: Session = Depends(get_db), u: User = Depends(M)):
     return {**ser(a), "station_name": st.name if st else None, "occupancy_name": rules_goa.OCCUPANCY_NAMES.get(a.occupancy_class),
             "plans": [ser(p) for p in plans], "analysis": ser(latest),
             "run": ser(db.get(AiRun, latest.ai_run_id)) if latest and latest.ai_run_id else None,
-            "findings": [{**ser(f), "plain": rules_goa.plain(ser(f))} for f in findings],
+            "findings": [{**ser(f), "effective": f.officer_result or f.result, "plain": rules_goa.plain(ser(f))} for f in findings],
             "history": [{"id": x.id, "plan_version": x.plan_version, "status": x.status, "summary": x.summary,
                          "started_at": x.started_at.isoformat()} for x in analyses], "diff": diff,
+            "plans_meta": [{k: v for k, v in ser(p).items() if k != "content"} for p in plans],
+            "open_differences": _open_diffs(a, latest), "categories": list(rules_goa.CATEGORY_TO_OCCUPANCY),
+            "clearance_blockers": _blockers(a, latest),
             "rulepack_version": rules_goa.RULEPACK_VERSION}
 
 
-@router.post("/applications/{aid}/plans")
-async def upload_plan(aid: int, file: UploadFile = File(...), db: Session = Depends(get_db), u: User = Depends(M)):
+def _open_diffs(a: NocApplication, an: NocAnalysis | None) -> list:
+    if not an or not an.summary:
+        return []
+    res = a.resolutions or {}
+    return [d for d in an.summary.get("differences", []) if d["key"] not in res]
+
+
+def _blockers(a: NocApplication, an: NocAnalysis | None) -> list[str]:
+    """What stops a 'clear for site inspection' decision (SME critical 2: flag unresolved differences first)."""
+    out = []
+    if a.type_status == "unverified":
+        out.append("Building type, mixed use, height, floors and basements not yet confirmed by an officer")
+    if _open_diffs(a, an):
+        out.append("Differences between the application and the drawings are not resolved")
+    if an and an.summary and an.summary.get("result_code") == "needs_information":
+        out.append("The latest check says 'Needs information' — get the missing plans/particulars and re-run the check")
+    return out
+
+
+class VerifyIn(BaseModel):
+    establishment_category: str
+    mixed_uses: list[str] = []
+    height_m: float | None = None
+    floors: int | None = None
+    basements: int | None = None
+    reason: str | None = None
+
+
+@router.post("/applications/{aid}/verify")
+def verify_type(aid: int, body: VerifyIn, db: Session = Depends(get_db), u: User = Depends(M)):
+    """Officer confirms or corrects building use, mixed use, height, floors and basements. Original values are kept."""
     a = _app(db, aid)
-    data = await file.read()
-    mime = file.content_type or "application/pdf"
-    if mime not in ("application/pdf", "image/png", "image/jpeg"):
-        raise HTTPException(400, "Upload PDF, PNG or JPG plans")
-    pages = 1
-    if mime == "application/pdf":
+    if body.establishment_category not in rules_goa.CATEGORY_TO_OCCUPANCY or any(m not in rules_goa.CATEGORY_TO_OCCUPANCY for m in body.mixed_uses):
+        raise HTTPException(400, "Choose building types from the list")
+    if a.original_values is None:
+        a.original_values = {"establishment_category": a.establishment_category, "height_m": a.height_m, "floors": a.floors,
+                             "basements": a.basements, "mixed_uses": a.mixed_uses or [], "source": "as received"}
+    new = {"establishment_category": body.establishment_category, "mixed_uses": sorted(set(body.mixed_uses) - {body.establishment_category}),
+           "height_m": body.height_m, "floors": body.floors, "basements": body.basements}
+    changes = []
+    for k, v in new.items():
+        old = getattr(a, k) if k != "mixed_uses" else sorted(a.mixed_uses or [])
+        if (old or None) != (v or None) and not (old in (0, None) and v in (0, None)):
+            changes.append({"field": k, "from": old, "to": v})
+    if changes and not (body.reason and len(body.reason.strip()) >= 5):
+        raise HTTPException(400, "Give the reason and the source for the correction (e.g. 'section drawing sheet 3', 'site visit')")
+    for c in changes:
+        setattr(a, c["field"], c["to"])
+    a.occupancy_class = rules_goa.CATEGORY_TO_OCCUPANCY[a.establishment_category]
+    now = datetime.utcnow()
+    if changes:
+        a.corrections = list(a.corrections or []) + [{**c, "by": u.username, "at": now.isoformat(), "reason": body.reason} for c in changes]
+        res = dict(a.resolutions or {})
+        for c in changes:
+            key = {"establishment_category": "use", "mixed_uses": "use"}.get(c["field"], c["field"])
+            res[key] = {"resolution": "corrected", "by": u.username, "at": now.isoformat(), "note": body.reason}
+        a.resolutions = res
+    a.type_status = "corrected" if changes or a.type_status == "corrected" else "verified"
+    a.verified_by, a.verified_at = u.username, now
+    if a.source == "goa_online" and changes:
+        db.add(IntegrationLog(integration_code="GOA_ONLINE", outcome="ok", records=1,
+                              message=f"{a.portal_ref}: building details corrected by officer ({', '.join(c['field'] for c in changes)}); "
+                                      "original portal values retained — correction to be confirmed through the approved portal process (simulated)"))
+    audit(db, u, "verify_building_type", "noc_application", aid, changes=[f"{c['field']}: {c['from']} → {c['to']}" for c in changes] or "confirmed")
+    db.commit()
+    return {"type_status": a.type_status, "changes": changes}
+
+
+class ResolveIn(BaseModel):
+    key: str
+    resolution: str  # application_correct|drawing_correct|ask_applicant
+    note: str
+
+
+@router.post("/applications/{aid}/resolve")
+def resolve_difference(aid: int, body: ResolveIn, db: Session = Depends(get_db), u: User = Depends(M)):
+    a = _app(db, aid)
+    if body.resolution not in ("application_correct", "drawing_correct", "ask_applicant"):
+        raise HTTPException(400)
+    if len((body.note or "").strip()) < 3:
+        raise HTTPException(400, "Add a short note")
+    an = _latest(db, aid)
+    d = next((x for x in _open_diffs(a, an) if x["key"] == body.key), None)
+    if not d:
+        raise HTTPException(404, "Difference not found or already resolved")
+    if body.resolution == "drawing_correct" and body.key in ("height_m", "floors", "basements"):
+        if a.original_values is None:
+            a.original_values = {"establishment_category": a.establishment_category, "height_m": a.height_m, "floors": a.floors,
+                                 "basements": a.basements, "mixed_uses": a.mixed_uses or []}
+        old = getattr(a, body.key)
+        new = float(d["drawing"].split()[0]) if body.key == "height_m" else int(d["drawing"])
+        setattr(a, body.key, new)
+        a.corrections = list(a.corrections or []) + [{"field": body.key, "from": old, "to": new, "by": u.username,
+                                                      "at": datetime.utcnow().isoformat(), "reason": f"Drawing sheet {d.get('page') or '?'}: {body.note}"}]
+    a.resolutions = {**(a.resolutions or {}), body.key: {"resolution": body.resolution, "by": u.username, "at": datetime.utcnow().isoformat(),
+                                                        "note": body.note, "label": d["label"], "declared": d["declared"], "drawing": d["drawing"]}}
+    audit(db, u, "resolve_difference", "noc_application", aid, key=body.key, resolution=body.resolution)
+    db.commit()
+    return {"ok": True, "open": _open_diffs(a, an)}
+
+
+@router.post("/applications/{aid}/plans")
+async def upload_plan(aid: int, bg: BackgroundTasks, files: list[UploadFile] = File(...), note: str | None = Form(None),
+                      channel: str = Form("staff_upload"), analyse_now: bool = Form(False), db: Session = Depends(get_db), u: User = Depends(M)):
+    """Revised plans for the SAME application: a new version is added; earlier versions and their reviews are kept."""
+    a = _app(db, aid)
+    blobs = []
+    for f in files:
+        data = await f.read()
+        mime = f.content_type or "application/pdf"
+        if mime not in ALLOWED:
+            raise HTTPException(400, f"{f.filename}: upload PDF, PNG or JPG plans")
+        blobs.append((data, mime, f.filename))
+    if not blobs:
+        raise HTTPException(400, "Attach the revised plan files")
+    if len(blobs) == 1 and blobs[0][1] == "application/pdf":
         import fitz
-        pages = len(fitz.open(stream=data, filetype="pdf"))
+        data, pages, mime, fname = blobs[0][0], len(fitz.open(stream=blobs[0][0], filetype="pdf")), "application/pdf", blobs[0][2]
+    else:
+        data, pages = noc_engine.merge_to_pdf(blobs)
+        mime, fname = "application/pdf", f"{a.building_name.replace(' ', '_')}_revised.pdf"
     v = (db.query(func.max(PlanFile.version)).filter_by(application_id=aid).scalar() or 0) + 1
-    p = PlanFile(application_id=aid, version=v, filename=file.filename, mime=mime, size=len(data), pages=pages,
-                 checksum=sha256(data), content=data)
+    p = PlanFile(application_id=aid, version=v, filename=fname, mime=mime, size=len(data), pages=pages,
+                 checksum=sha256(data), content=data, uploaded_by=u.username, channel=channel,
+                 note=(note or "").strip() or f"Revised plans ({len(blobs)} file(s))")
     db.add(p)
     a.status = "received"
-    audit(db, u, "plan_upload", "noc_application", aid, version=v)
+    audit(db, u, "plan_upload", "noc_application", aid, version=v, files=[b[2] for b in blobs])
+    an = None
+    if analyse_now:
+        an = NocAnalysis(application_id=aid, plan_version=v, status="queued", rulepack_version=rules_goa.RULEPACK_VERSION)
+        db.add(an)
+        a.status = "analysing"
     db.commit()
-    return ser(p)
+    if an:
+        bg.add_task(noc_engine.run_analysis, an.id)
+    return {**{k: x for k, x in ser(p).items() if k != "content"}, "analysis_id": an.id if an else None}
 
 
 @router.get("/plans/{pid}/page/{n}")
@@ -270,10 +405,47 @@ def decide(fid: int, body: DecisionIn, db: Session = Depends(get_db), u: User = 
     return ser(f)
 
 
+class OverrideIn(BaseModel):
+    result: str  # pass|fail|not_assessable|needs_info
+    reason: str
+
+
+@router.post("/findings/{fid}/override")
+def override(fid: int, body: OverrideIn, db: Session = Depends(get_db), u: User = Depends(M)):
+    """The officer can change ANY AI result (including passes). The AI result is kept for audit."""
+    f = db.get(NocFinding, fid)
+    if not f:
+        raise HTTPException(404)
+    if body.result not in ("pass", "fail", "not_assessable", "needs_info"):
+        raise HTTPException(400)
+    if len((body.reason or "").strip()) < 3:
+        raise HTTPException(400, "A reason is required to change an AI result")
+    f.officer_result = None if body.result == f.result else body.result
+    f.officer_decision = "accepted" if body.result == "fail" else "clarify" if body.result in ("needs_info", "not_assessable") else "rejected" if f.result != "pass" else None
+    f.officer_remark, f.decided_by, f.decided_at = body.reason, u.username, datetime.utcnow()
+    an = db.get(NocAnalysis, f.analysis_id)
+    app = db.get(NocApplication, an.application_id)
+    if app.status == "pre_screened":
+        app.status, app.assigned_to = "under_review", u.username
+    audit(db, u, "finding_override", "noc_finding", fid, ai_result=f.result, officer_result=body.result, reason=body.reason)
+    db.commit()
+    return ser(f)
+
+
 def _note(a, findings, outcome, extra=None):
-    acc = [f for f in findings if f.officer_decision == "accepted" and f.result == "fail"]
-    clar = [f for f in findings if f.officer_decision == "clarify" or (f.officer_decision == "accepted" and f.result == "not_assessable")]
-    lines = [f"Goa Fire & Emergency Services — review of {a.portal_ref} ({a.building_name})", ""]
+    eff = lambda f: f.officer_result or f.result
+    acc = [f for f in findings if eff(f) == "fail" and f.officer_decision == "accepted"]
+    clar = [f for f in findings if f.officer_decision == "clarify" or eff(f) == "needs_info" or (f.officer_decision == "accepted" and eff(f) == "not_assessable")]
+    lines = [f"Goa Agni Rakhonn · Goa Fire & Emergency Services — review of {a.portal_ref} ({a.building_name})", ""]
+    if outcome == "needs_information":
+        an_sum = getattr(a, "_summary", None) or {}
+        lines.append("Information required before the plans can be assessed:")
+        for n0 in an_sum.get("needs_information", []):
+            lines.append(f"- {n0}")
+        for k, r in (a.resolutions or {}).items():
+            if r.get("resolution") == "ask_applicant":
+                lines.append(f"- {r.get('label', k)}: application says {r.get('declared')}, drawings show {r.get('drawing')} — please confirm. {r.get('note') or ''}")
+        lines.append("")
     if acc:
         lines.append("Deficiencies to rectify:")
         lines += [f"{n + 1}. {f.title} — {f.correction} [{f.clause}]" + (f" Officer: {f.officer_remark}" if f.officer_remark else "") for n, f in enumerate(acc)]
@@ -293,13 +465,18 @@ def return_preview(aid: int, outcome: str = "shortfall", db: Session = Depends(g
     if not an or an.status != "done":
         raise HTTPException(400, "Run the analysis first")
     findings = db.query(NocFinding).filter_by(analysis_id=an.id).all()
-    undecided = [f.title for f in findings if f.result != "pass" and not f.officer_decision]
-    return {"note": _note(a, findings, outcome), "undecided": undecided,
-            "destination": "Goa Online portal" if a.source == "goa_online" else "Applicant (manual application — note printed / emailed by the office)"}
+    a._summary = an.summary
+    undecided = [f.title for f in findings if (f.officer_result or f.result) != "pass" and not f.officer_decision]
+    if outcome == "needs_information":
+        undecided = []
+    blockers = _blockers(a, an) if outcome == "proceed_to_inspection" else []
+    return {"note": _note(a, findings, outcome), "undecided": undecided, "blockers": blockers,
+            "destination": "Goa Online portal (same application)" if a.source == "goa_online" or a.portal_link_ref
+            else "Applicant (staff-uploaded application — note printed / emailed by the office)"}
 
 
 class ReturnIn(BaseModel):
-    outcome: str  # shortfall|proceed_to_inspection
+    outcome: str  # shortfall|needs_information|proceed_to_inspection
     note: str | None = None
 
 
@@ -310,13 +487,20 @@ def return_to_portal(aid: int, body: ReturnIn, db: Session = Depends(get_db), u:
     if not an or an.status != "done":
         raise HTTPException(400, "Run the analysis first")
     findings = db.query(NocFinding).filter_by(analysis_id=an.id).all()
-    undecided = [f for f in findings if f.result != "pass" and not f.officer_decision]
-    if undecided:
+    a._summary = an.summary
+    if body.outcome not in ("shortfall", "needs_information", "proceed_to_inspection"):
+        raise HTTPException(400)
+    undecided = [f for f in findings if (f.officer_result or f.result) != "pass" and not f.officer_decision]
+    if undecided and body.outcome != "needs_information":
         raise HTTPException(409, f"{len(undecided)} findings still need an officer decision")
+    if body.outcome == "proceed_to_inspection":
+        b = _blockers(a, an)
+        if b:
+            raise HTTPException(409, "Cannot clear yet: " + "; ".join(b))
     a.portal_note = _note(a, findings, body.outcome, body.note)
-    a.status = "returned_shortfall" if body.outcome == "shortfall" else "cleared_for_inspection"
+    a.status = {"shortfall": "returned_shortfall", "needs_information": "returned_needs_info"}.get(body.outcome, "cleared_for_inspection")
     a.returned_at = datetime.utcnow()
-    if a.source == "goa_online":
+    if a.source == "goa_online" or a.portal_link_ref:
         i = db.query(Integration).filter_by(code="GOA_ONLINE").first()
         i.last_sync, i.records_last_sync = datetime.utcnow(), 1
         i.message = f"Returned {a.portal_ref} as {a.status}; applicant notified via portal SMS/email (simulated)"

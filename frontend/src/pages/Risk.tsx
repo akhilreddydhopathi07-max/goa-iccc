@@ -42,7 +42,7 @@ export default function Risk() {
         <Stat tone="navy" icon={<ShieldCheck />} label={detailed ? 'Top-20% capture (hold-out)' : 'How well it predicted'} value={`${Math.round(m.top20_capture * 100)}%`} sub={detailed ? `Seasonal baseline ${Math.round(m.top20_capture_baseline * 100)}%` : `of past fires fell on its busiest-predicted days (simple average: ${Math.round(m.top20_capture_baseline * 100)}%)`} />
         <Stat tone="coast" icon={<CloudSun />} label="Weather source" value={data.run.weather_source.includes('Open-Meteo') ? 'Live' : 'Climatology'} sub={data.run.weather_source} />
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'map', label: 'Risk map' }, { id: 'station', label: 'Station forecast' }, { id: 'season', label: 'Seasonal patterns' }, { id: 'buildings', label: 'Building risk' }, { id: 'warn', label: 'Early warnings' }, { id: 'signals', label: 'Public signals' }, ...(detailed ? [{ id: 'model', label: 'Model' }] : [])]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ id: 'map', label: 'Risk map' }, { id: 'station', label: 'Station forecast' }, { id: 'season', label: 'Seasonal patterns' }, { id: 'buildings', label: 'Building risk' }, { id: 'warn', label: 'Early warnings' }, { id: 'signals', label: 'Public signals' }, { id: 'sources', label: 'Data sources & methods' }, ...(detailed ? [{ id: 'model', label: 'Model' }] : [])]} />
       {tab === 'map' && (
         <div className="grid xl:grid-cols-3 gap-6">
           <Card className="xl:col-span-2" title="GIS risk map by station jurisdiction"
@@ -77,6 +77,7 @@ export default function Risk() {
       {tab === 'buildings' && <Buildings />}
       {tab === 'warn' && <Warnings role={user!.role} />}
       {tab === 'signals' && <Signals />}
+      {tab === 'sources' && <Sources />}
       {tab === 'model' && (
         <Card title={`${data.run.model_version} · run ${fmtDT(data.run.ts)}`}>
           <div className="grid md:grid-cols-2 gap-6 text-sm">
@@ -158,5 +159,34 @@ function Signals() {
             <td className="td"><div className="flex gap-1"><button className="btn-ghost btn-sm" onClick={async () => { await api.post(`/risk/signals/${s.id}`, { verification: 'verified' }); reload() }}>Verified</button><button className="btn-ghost btn-sm" onClick={async () => { await api.post(`/risk/signals/${s.id}`, { verification: 'dismissed' }); reload() }}>Dismiss</button></div></td></tr>
         ))}</tbody></table>
     </Card>
+  )
+}
+
+function Sources() {
+  const { data } = useApi<any>('/risk/data-sources')
+  if (!data) return <Spinner />
+  const m = data.methods
+  return (
+    <div className="space-y-6">
+      <Card title="RFP 2.1.4 data sources — what the model uses and their status in this demo" pad={false}>
+        <table className="w-full">
+          <thead><tr><th className="th">Data source</th><th className="th">RFP</th><th className="th">Owner</th><th className="th">Used for</th><th className="th">In this demo</th><th className="th">Model use</th><th className="th">Next step</th></tr></thead>
+          <tbody>{data.sources.map((r: any) => (
+            <tr key={r.source}><td className="td font-semibold">{r.source}</td><td className="td text-xs">{r.rfp}</td><td className="td text-xs">{r.owner}</td><td className="td text-xs">{r.used_for}</td>
+              <td className="td text-xs">{r.demo_status}</td><td className="td"><span className={`chip ${r.in_model.startsWith('Used') ? 'bg-coast-50 text-coast-700' : 'bg-saffron-50 text-saffron-700'}`}>{r.in_model}</span></td><td className="td text-xs">{r.next_step}</td></tr>
+          ))}</tbody>
+        </table>
+      </Card>
+      <div className="grid xl:grid-cols-2 gap-6">
+        <Card title="Method">
+          <div className="text-sm space-y-2"><p><b>Model:</b> {m.model}</p><p><b>Inputs:</b> {m.features}</p><p><b>Benchmark:</b> {m.benchmark}</p>
+            {m.metrics_now && <p><b>Latest run:</b> top-20% capture {Math.round(m.metrics_now.top20_capture * 100)}% vs baseline {Math.round(m.metrics_now.top20_capture_baseline * 100)}% · MAE {m.metrics_now.mae} vs {m.metrics_now.mae_seasonal_baseline}</p>}
+            <AINote>{m.limits}</AINote></div>
+        </Card>
+        <Card title="Validation plan">
+          <ol className="list-decimal ml-5 text-sm space-y-1">{m.validation_plan.map((x: string) => <li key={x}>{x}</li>)}</ol>
+        </Card>
+      </div>
+    </div>
   )
 }

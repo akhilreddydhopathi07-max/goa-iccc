@@ -82,7 +82,7 @@ def prefs(body: Prefs, u: User = Depends(current_user), db: Session = Depends(ge
 def mfa_setup(u: User = Depends(current_user), db: Session = Depends(get_db)):
     u.mfa_secret = pyotp.random_base32()
     db.commit()
-    return {"secret": u.mfa_secret, "otpauth_uri": pyotp.TOTP(u.mfa_secret).provisioning_uri(u.username, issuer_name="Goa ICCC")}
+    return {"secret": u.mfa_secret, "otpauth_uri": pyotp.TOTP(u.mfa_secret).provisioning_uri(u.username, issuer_name="Goa Agni Rakhonn")}
 
 
 class Code(BaseModel):

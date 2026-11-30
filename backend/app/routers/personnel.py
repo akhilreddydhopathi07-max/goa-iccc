@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Attendance, DutyEvent, Employee, Integration, IntegrationLog, LeaveRequest, Station, TrainingRecord, User
-from ..security import audit, current_user, require_module, station_scope
+from ..security import audit, current_user, require_module, personnel_scope
 from ..util import page, ser
 
 router = APIRouter(prefix="/api/personnel", tags=["M3 personnel"])
@@ -27,7 +27,7 @@ def _emp(db, eid):
 def employees(q: str | None = None, station_id: int | None = None, rank: str | None = None, status: str | None = None,
               p: int = 1, db: Session = Depends(get_db), u: User = Depends(M)):
     qq = db.query(Employee)
-    sc = station_scope(u)
+    sc = personnel_scope(u)
     if sc:
         qq = qq.filter(Employee.station_id == sc)
     if station_id:
@@ -121,8 +121,8 @@ def leave(status: str | None = None, db: Session = Depends(get_db), u: User = De
         q = q.filter_by(status=status)
     if u.role == "firefighter":
         q = q.filter_by(employee_id=u.employee_id)
-    elif station_scope(u):
-        q = q.join(Employee).filter(Employee.station_id == station_scope(u))
+    elif personnel_scope(u):
+        q = q.join(Employee).filter(Employee.station_id == personnel_scope(u))
     return [{**ser(l), "employee_name": l.employee.name, "rank": l.employee.rank, "station": l.employee.station.name}
             for l in q.order_by(LeaveRequest.id.desc()).limit(200)]
 

@@ -91,7 +91,17 @@ def text_layer_extract(plan: PlanFile) -> tuple[dict, dict]:
             put(key, True, hit[0], hit[1])
         elif has_legend:
             out[key] = {"value": False, "page": None, "evidence": "Not shown in fire-protection legend or drawings", "confidence": 0.6}
-    return out, {"legible": True, "scale_present": "SCALE 1:" in full, "dimensions_present": bool(out)}
+    sheets = []
+    for i, t in enumerate(pages):
+        head = t.strip().split("\n")[0].upper() if t.strip() else ""
+        typ = "site plan" if "SITE PLAN" in head else "floor plan" if "FLOOR PLAN" in head else "section" if "SECTION" in head else "other"
+        sheets.append({"page": i + 1, "title": head[:60], "type": typ})
+    use = re.search(r"GROUND FLOOR: ([A-Z &/,-]+)", full)
+    q = {"legible": True, "scale_present": "SCALE 1:" in full, "dimensions_present": bool(out), "sheets": sheets,
+         "building": {"use_shown": None, "mixed_uses_shown": [use.group(1).strip().title()] if use else [], "use_matches_declared": None,
+                      "use_note": f"Ground floor marked '{use.group(1).strip()}' on the drawings" if use else None,
+                      "use_page": next((i + 1 for i, t in enumerate(pages) if use and use.group(0) in t), None)}}
+    return out, q
 
 
 def render_page_png(plan: PlanFile, page: int) -> bytes:
@@ -113,11 +123,14 @@ Return JSON:
 {{"sheets":[{{"page":int,"title":str,"type":"site plan|floor plan|section|elevation|fire layout|other"}}],
  "quality":{{"legible":bool,"scale_present":bool,"dimensions_present":bool,"missing_drawings":[str]}},
  "parameters":{{ "<name>": {{"value": number|boolean|null, "page": int|null, "evidence": "where/what on the sheet", "confidence": 0-1}} }},
- "observations":[{{"text":str,"severity":"high|medium|low","page":int|null}}]}}
+ "building":{{"use_shown":str|null,"mixed_uses_shown":[str],"use_matches_declared":bool|null,"use_note":str|null,"use_page":int|null}},
+ "observations":[{{"text":str,"severity":"high|medium|low","page":int|null,"kind":"missing_plan|occupancy|evidence|safety"}}]}}
 Parameters to extract:
 {params}
-For observations, note other fire-safety concerns visible on the drawings (e.g. dead-end corridors, obstructed exits,
-missing fire doors), each tied to a sheet."""
+For "building", report the use(s) written or drawn on the sheets (e.g. shops or a restaurant on the ground floor of an office
+block) and whether they match the declared category. For observations, note missing drawings, occupancy doubts and other
+fire-safety concerns visible on the drawings (e.g. dead-end corridors, obstructed exits, missing fire doors), each tied to a sheet.
+Declared mixed uses: {", ".join(app.mixed_uses or []) or "none"}."""
 
 
 NOC_STAGES = [
@@ -201,6 +214,7 @@ def run_analysis(analysis_id: int):
                            "Format": "PDF pages rendered as images" if plan.mime == "application/pdf" else "Image used as-is"})
 
         extracted, sheets, observations, quality = {}, [], [], {"legible": None, "scale_present": None}
+        building = {}
         prog("ai_read", 0.15)
         tr.start("ai_read")
         engine = None
@@ -209,6 +223,7 @@ def run_analysis(analysis_id: int):
                 data, model = complete_json(SYSTEM, _prompt(app), images=images, max_tokens=4000)
                 extracted = {k: v for k, v in (data.get("parameters") or {}).items() if k in rules_goa.PARAMETERS}
                 sheets, observations = data.get("sheets") or [], data.get("observations") or []
+                building = data.get("building") or {}
                 quality = data.get("quality") or quality
                 engine = model
             except AIUnavailable as e:
@@ -216,6 +231,8 @@ def run_analysis(analysis_id: int):
         if not extracted:
             tl, tq = text_layer_extract(plan)
             if tl:
+                sheets = tq.pop("sheets", [])
+                building = tq.pop("building", {})
                 extracted, quality = tl, {**quality, **tq}
                 engine = "text-layer reading (AI vision unavailable)"
             else:
@@ -224,6 +241,14 @@ def run_analysis(analysis_id: int):
         tr.done("ai_read", {"Reader": engine, "Sheets read": len(images), "Values found": sum(1 for v in extracted.values() if (v or {}).get("value") is not None)},
                 note=None if ai_enabled() else "AI key not configured; the text printed on the drawing was read instead.")
 
+        # key drawings present? (AI quality report cross-checked with the sheet index)
+        types = {(x.get("type") or "").lower() for x in sheets}
+        missing = list(quality.get("missing_drawings") or [])
+        if sheets:
+            for k, lab in rules_goa.KEY_DRAWINGS.items():
+                if not any(k in t for t in types) and not any(k.split()[0] in m.lower() for m in missing):
+                    missing.append(lab)
+        quality["missing_drawings"] = missing
         prog("quality", 0.45)
         tr.step("quality", {"Readable": quality.get("legible"), "Scale shown": quality.get("scale_present"),
                             "Dimensions shown": quality.get("dimensions_present"),
@@ -245,15 +270,41 @@ def run_analysis(analysis_id: int):
 
         prog("occupancy", 0.66)
         occ = app.occupancy_class or rules_goa.CATEGORY_TO_OCCUPANCY.get(app.establishment_category, "E")
+        mixed_occ = [rules_goa.CATEGORY_TO_OCCUPANCY[c] for c in (app.mixed_uses or []) if c in rules_goa.CATEGORY_TO_OCCUPANCY]
+        # declared vs drawing differences (flagged before any clearance is recommended)
+        diffs = []
+        resolved = app.resolutions or {}
+
+        def diff(key, label, declared, drawn, page, fmt=lambda v: f"{v:g}"):
+            if declared is None or drawn is None or key in resolved:
+                return
+            diffs.append({"key": key, "label": label, "declared": fmt(declared), "drawing": fmt(drawn), "page": page})
+        eh = extracted.get("building_height_m") or {}
+        if eh.get("evidence") != "Declared in the application form" and eh.get("value") is not None and app.height_m is not None \
+                and abs(float(eh["value"]) - float(app.height_m)) > 1.0:
+            diff("height_m", "Building height", float(app.height_m), float(eh["value"]), eh.get("page"), lambda v: f"{v:g} m")
+        for key, pk, label in (("floors", "num_floors", "Number of floors"), ("basements", "num_basements", "Basements")):
+            e = extracted.get(pk) or {}
+            dv = getattr(app, key)
+            if e.get("evidence") != "Declared in the application form" and e.get("value") is not None and dv is not None and int(e["value"]) != int(dv):
+                diff(key, label, dv, int(e["value"]), e.get("page"), lambda v: f"{int(v)}")
+        shown = [u for u in (building.get("mixed_uses_shown") or []) if u]
+        if (shown and not app.mixed_uses) or building.get("use_matches_declared") is False:
+            if "use" not in resolved:
+                diffs.append({"key": "use", "label": "Building use", "declared": app.establishment_category + (" + " + ", ".join(app.mixed_uses) if app.mixed_uses else ""),
+                              "drawing": ", ".join(shown) or (building.get("use_note") or "different use"), "page": building.get("use_page")})
         ctx = {"occupancy": occ, "declared_height_m": app.height_m,
                "building_height_m": (extracted.get("building_height_m") or {}).get("value") or app.height_m or 0,
                "num_basements": (extracted.get("num_basements") or {}).get("value") or app.basements or 0}
         tr.step("occupancy", {"Goa Online category": app.establishment_category, "Building-code class": f"{occ} — {rules_goa.OCCUPANCY_NAMES.get(occ, occ)}",
-                              "Height used": f"{ctx['building_height_m']} m", "Basements used": ctx["num_basements"]})
+                              "Mixed uses applied": ", ".join(f"{m} — {rules_goa.OCCUPANCY_NAMES.get(m, m)}" for m in mixed_occ) or "none declared",
+                              "Officer verification": {"verified": f"Verified by {app.verified_by}", "corrected": f"Corrected by {app.verified_by}"}.get(app.type_status, "Not yet verified"),
+                              "Height used": f"{ctx['building_height_m']} m", "Basements used": ctx["num_basements"],
+                              "Differences: application vs drawings": "; ".join(f"{d['label']} {d['declared']} vs {d['drawing']}" for d in diffs) or "none"})
 
         prog("rules", 0.75)
         tr.start("rules")
-        findings = rules_goa.evaluate(ctx, extracted)
+        findings = rules_goa.evaluate_mixed(ctx, extracted, [occ] + mixed_occ)
         if quality.get("scale_present") is False:
             for f in findings:
                 if f["result"] != "not_assessable" and f["rule_id"] in ("ACC-01", "ACC-02", "EGR-02", "EGR-03", "EGR-04"):
@@ -278,16 +329,34 @@ def run_analysis(analysis_id: int):
                 note=None if located else "Exact positions can only be marked on digital (vector) PDFs.")
 
         prog("report", 0.96)
-        summary = rules_goa.summarise(findings)
+        needs = []
+        if quality.get("missing_drawings"):
+            needs.append("Key drawings missing: " + ", ".join(quality["missing_drawings"]))
+        if quality.get("legible") is False:
+            needs.append("Drawings are not readable")
+        if quality.get("scale_present") is False:
+            needs.append("No scale on the drawings — dimensions cannot be confirmed")
+        for o in observations:
+            if o.get("kind") == "occupancy" and app.type_status != "unverified" and building.get("use_matches_declared") is not False and app.mixed_uses:
+                continue  # use already confirmed by the officer
+            if o.get("kind") == "missing_plan" and quality.get("missing_drawings"):
+                continue  # already summarised in the 'Key drawings missing' line
+            important = o.get("kind") in ("missing_plan", "occupancy") and o.get("severity") in ("high", "medium") or (o.get("kind") == "evidence" and o.get("severity") == "high")
+            if important and not any(o.get("text", "")[:40] in n for n in needs):
+                needs.append(f"AI note (sheet {o.get('page') or '?'}): {o.get('text')}")
+        summary = rules_goa.summarise(findings, needs, diffs)
         summary["occupancy"] = occ
+        summary["mixed_occupancies"] = mixed_occ
         summary["occupancy_name"] = rules_goa.OCCUPANCY_NAMES.get(occ, occ)
-        a.extracted, a.quality, a.summary = extracted, {**quality, "sheets": sheets, "pages_analysed": len(images)}, summary
+        a.extracted, a.quality, a.summary = extracted, {**quality, "sheets": sheets, "building": building, "pages_analysed": len(images)}, summary
         a.ai_observations = observations
         a.status, a.stage, a.progress, a.finished_at = "done", "report", 1.0, datetime.utcnow()
         app.status = "pre_screened"
-        app.priority = "high" if summary["fail_by_severity"]["high"] else "normal"
+        app.priority = "high" if summary["fail_by_severity"]["high"] or summary["result_code"] == "needs_information" else "normal"
         db.commit()
-        tr.step("report", {"Recommendation": summary["recommendation"], "Decided by": "Designated officer (AI only recommends)"})
+        tr.step("report", {"Recommendation": summary["recommendation"],
+                           "Why 'needs information'": "; ".join(summary["needs_information"]) or "—",
+                           "Decided by": "Designated officer (AI only recommends)"})
         tr.finish("done", summary=f"{summary['fail']} fail · {summary['pass']} pass · {summary['not_assessable']} cannot check — {summary['recommendation']}", model=engine)
     except Exception as e:  # noqa: BLE001
         log.exception("NOC analysis failed")

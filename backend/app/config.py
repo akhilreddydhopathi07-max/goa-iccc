@@ -5,7 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    app_name: str = "Goa ICCC — Goa Fire & Emergency Services"
+    app_name: str = "Goa Agni Rakhonn — Integrated Goa Fire & Emergency Services Platform"
     database_url: str = "postgresql+psycopg://postgres@/goaiccc?host=/tmp"
     jwt_secret: str = "change-me-in-railway"
     jwt_minutes: int = 720

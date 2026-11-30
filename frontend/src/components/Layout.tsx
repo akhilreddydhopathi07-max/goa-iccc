@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Bell, BookOpen, Brain, Building2, Database, FileSearch, Flame, LayoutDashboard, LogOut, Mic, Server, Smartphone, Truck, Users } from 'lucide-react'
+import { Bell, BookOpen, MonitorDot, Brain, Building2, Database, FileSearch, Flame, LayoutDashboard, LogOut, Mic, Server, Smartphone, Truck, Users } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink } from 'react-router-dom'
 import { api } from '../lib/api'
@@ -11,6 +11,7 @@ import { ago } from './ui'
 const NAV = [
   { sec: 'sec_operations', items: [
     { to: '/', key: 'nav_dashboard', icon: LayoutDashboard, m: 'M7' },
+    { to: '/console', key: 'nav_console', icon: MonitorDot, m: 'M5' },
     { to: '/incidents', key: 'nav_incidents', icon: Flame, m: 'M5' },
     { to: '/calls', key: 'nav_call', icon: Mic, m: 'M5' },
     { to: '/field', key: 'nav_field', icon: Smartphone, m: 'M6' },
@@ -53,7 +54,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <Emblem />
           <div className="leading-tight">
             <div className="font-extrabold text-fire-700 text-lg flex items-center gap-1.5">{t('app_title')}<span className="chip bg-navy-600 text-white !text-[10px]">V2</span></div>
-            <div className="text-[11px] text-navy-500 font-medium">{t('dept')}</div>
+            <div className="text-[10.5px] text-navy-500 font-medium">{t('app_sub')}</div>
           </div>
         </div>
         <nav className="flex-1 overflow-y-auto px-3 pb-4">

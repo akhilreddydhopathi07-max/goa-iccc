@@ -27,7 +27,10 @@ def home(station_id: int | None = None, db: Session = Depends(get_db), u: User =
         deps = db.query(Deployment).filter_by(incident_id=i.id, released_at=None).all()
         ours = [d for d in deps if d.asset.station_id == sid]
         if i.station_id == sid or ours:
-            mine.append({**ser(i), "our_appliances": [d.asset.code for d in ours], "acknowledged": all(d.acknowledged_at for d in ours)})
+            from .incidents import _dep
+            stn = {x.id: x.name for x in db.query(Station).all()}
+            mine.append({**ser(i), "our_appliances": [d.asset.code for d in ours], "acknowledged": all(d.acknowledged_at for d in ours),
+                         "our_deployments": [_dep(d, stn) for d in ours]})
     assets = db.query(Asset).filter_by(station_id=sid, kind="vehicle").all()
     crew = db.query(Employee).filter_by(station_id=sid).all()
     leave = db.query(LeaveRequest).filter_by(employee_id=u.employee_id).order_by(LeaveRequest.id.desc()).limit(5).all() if u.employee_id else []
@@ -45,6 +48,9 @@ def ack(iid: int, db: Session = Depends(get_db), u: User = Depends(current_user)
     for d in db.query(Deployment).filter_by(incident_id=iid, released_at=None):
         if (d.asset.station_id == u.station_id or u.role in ("admin", "director", "zonal_officer")) and not d.acknowledged_at:
             d.acknowledged_at = datetime.utcnow()
+            d.updates = list(d.updates or []) + [{"status": "acknowledged", "ts": d.acknowledged_at.isoformat(), "by": u.username, "channel": "app"}]
+            inc = db.get(Incident, iid)
+            inc.acknowledged_at = inc.acknowledged_at or d.acknowledged_at
             n += 1
     db.add(IncidentEvent(incident_id=iid, kind="status", text=f"Dispatch acknowledged by {u.full_name} (mobile)", by_user=u.username))
     db.commit()

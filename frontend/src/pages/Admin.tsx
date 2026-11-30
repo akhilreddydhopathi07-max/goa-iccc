@@ -94,6 +94,13 @@ function UsersTab() {
             <tr key={r}><td className="td font-semibold">{name}</td>{Object.entries(roles.data.module_access).map(([m, rs]: any) => <td key={m} className="td text-center">{rs.includes(r) ? <span className="text-coast-600 font-bold">●</span> : <span className="text-navy-200">·</span>}</td>)}</tr>
           ))}</tbody></table>
       </Card>
+      <Card title="Who can view and update which stations (proposed — to be confirmed by DFES)" pad={false}>
+        <div className="px-5 pb-2 text-sm text-navy-500">{roles.data.station_access_note}</div>
+        <table className="w-full"><thead><tr><th className="th">Role</th><th className="th">Can view</th><th className="th">Can update</th></tr></thead>
+          <tbody>{Object.entries(roles.data.station_access).map(([r, v]: any) => (
+            <tr key={r}><td className="td font-semibold">{roles.data.roles[r]}</td><td className="td">{v.view}</td><td className="td">{v.update}</td></tr>
+          ))}</tbody></table>
+      </Card>
       <Modal open={open} onClose={() => setOpen(false)} title="Add user">
         <div className="space-y-3">
           <div><label className="label">Username</label><input className="input" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></div>

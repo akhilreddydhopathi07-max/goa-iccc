@@ -32,14 +32,20 @@ def overview(db: Session = Depends(get_db), u: User = Depends(current_user)):
     if run:
         for r in db.query(RiskScore).filter_by(run_id=run.id, day=date.today()).all():
             risk[r.station_id] = r.level
+    from .assets import readiness_map
+    rd = readiness_map(db)
+    kit_short = defaultdict(list)
+    for a in db.query(Asset).filter(Asset.kind == "vehicle", Asset.status == "available"):
+        if not rd[a.id]["ready"]:
+            kit_short[a.station_id].append(a.code)
     stations = []
     for s in st:
         act = [i for i in active if i.station_id == s.id]
         v = vmap[s.id]
-        readiness = "red" if v["available"] == 0 and not s.is_hq else "amber" if v["available"] <= 1 or cmap.get(s.id, 0) < 5 else "green"
+        readiness = "red" if v["available"] == 0 and not s.is_hq else "amber" if v["available"] <= 1 or cmap.get(s.id, 0) < 5 or kit_short.get(s.id) else "green"
         stations.append({"id": s.id, "name": s.name, "code": s.code, "zone": zones[s.zone_id], "lat": s.lat, "lon": s.lon,
                          "is_hq": s.is_hq, "vehicles": v, "crew_on_duty": cmap.get(s.id, 0), "active_incidents": len(act),
-                         "readiness": readiness, "risk_today": risk.get(s.id)})
+                         "readiness": readiness, "risk_today": risk.get(s.id), "kit_short": kit_short.get(s.id, [])})
     totals = {k: sum(x["vehicles"][k] for x in stations) for k in ("available", "in_use", "maintenance")}
     return {
         "as_of": datetime.utcnow().isoformat(),
@@ -87,14 +93,42 @@ def kpis(days: int = 365, station_id: int | None = None, zone: str | None = None
         c = _mins(i.arrived_at, i.controlled_at)
         if c is not None:
             b["ctrl"].append(c)
-        b["casualty_free"] += int(i.casualties == 0)
+        b["casualty_free"] += int((i.casualties or 0) == 0 and (i.injuries or 0) == 0)
         by_type[i.incident_type] += 1
         key = i.received_at.strftime("%Y-%m")
         fire = any(w in i.incident_type.lower() for w in ("fire", "gas"))
         monthly[key]["fire" if fire else "rescue"] += 1
     avg = lambda xs: round(sum(xs) / len(xs), 1) if xs else None
+
+    def pct(xs, q):
+        if not xs:
+            return None
+        xs = sorted(xs)
+        return round(xs[min(len(xs) - 1, int(q * (len(xs) - 1) + 0.5))], 1)
+    stat = lambda xs: {"n": len(xs), "avg": avg(xs), "median": pct(xs, .5), "p90": pct(xs, .9)}
+    TARGET = 15
+    cas_free = [i for i in closed if (i.casualties or 0) == 0 and (i.injuries or 0) == 0]
+    parts = [("call_processing", "Call processing", "Call received → appliance dispatched", lambda i: _mins(i.received_at, i.dispatched_at)),
+             ("acknowledgement", "Station acknowledgement", "Dispatched → station acknowledges the alert", lambda i: _mins(i.dispatched_at, i.acknowledged_at)),
+             ("turnout", "Turnout", "Acknowledged → first appliance leaves the station", lambda i: _mins(i.acknowledged_at, i.enroute_at)),
+             ("travel", "Travel", "Appliance leaves → first appliance on scene", lambda i: _mins(i.enroute_at, i.arrived_at))]
+    breakdown = []
+    for key, label, formula, fn in parts:
+        xs = [m for m in (fn(i) for i in rows) if m is not None and m >= 0]
+        breakdown.append({"key": key, "label": label, "formula": formula, **stat(xs)})
+    required = [
+        {"key": "response", "label": "Response time", "unit": "min", **stat(resp),
+         "formula": "First appliance on scene time − call received time, per incident. Incidents with a missing time are left out (never counted as zero).",
+         "within_target_pct": round(100 * sum(m <= TARGET for m in resp) / max(1, len(resp)), 1), "target_min": TARGET,
+         "target_note": f"{TARGET} min is a placeholder until DFES approves its response standard (urban/rural)."},
+        {"key": "control", "label": "Fire-control time", "unit": "min", **stat(ctrl),
+         "formula": "Fire declared under control time − first appliance on scene time. Fire and gas incidents only."},
+        {"key": "casualty_free", "label": "Casualty-free incident rate", "unit": "%", "n": len(closed),
+         "value": round(100 * len(cas_free) / max(1, len(closed)), 1),
+         "formula": "Closed incidents with no person killed and no person injured ÷ all closed incidents in the period × 100."},
+    ]
     return {
-        "period_days": days, "incidents": len(rows),
+        "period_days": days, "incidents": len(rows), "required": required, "breakdown": breakdown,
         "kpi": {"avg_response_min": avg(resp), "avg_time_to_control_min": avg(ctrl),
                 "pct_without_casualties": round(100 * sum(i.casualties == 0 for i in closed) / max(1, len(closed)), 1),
                 "definitions": {"response": "Call received → first appliance on scene (missing times excluded, not zeroed)",

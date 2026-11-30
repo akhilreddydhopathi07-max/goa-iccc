@@ -11,6 +11,7 @@ import Help from './pages/Help'
 import Admin from './pages/Admin'
 import Assets from './pages/Assets'
 import CallLogger from './pages/CallLogger'
+import Console from './pages/Console'
 import Dashboard from './pages/Dashboard'
 import Field from './pages/Field'
 import IncidentDetail from './pages/IncidentDetail'
@@ -25,6 +26,9 @@ import Risk from './pages/Risk'
 function Home() {
   const { user } = useAuth()
   if (!user) return null
+  // role home screens: each role opens its own queue (SME section 3)
+  const home: Record<string, string> = { operator: '/console', noc_officer: '/noc', stores: '/assets?tab=readiness', hr: '/personnel', analyst: '/risk' }
+  if (home[user.role]) return <Navigate to={home[user.role]} replace />
   if (user.modules.includes('M7')) return <Dashboard />
   const first: Record<string, string> = { M8: '/noc', M3: '/personnel', M4: '/assets', M6: '/field', M2: '/records', M1: '/admin', M9: '/risk', M5: '/incidents' }
   const m = user.modules.find((x) => first[x])
@@ -33,7 +37,7 @@ function Home() {
 
 function Protected() {
   const { user, loading } = useAuth()
-  if (loading) return <Spinner label="Starting Goa ICCC…" />
+  if (loading) return <Spinner label="Starting Goa Agni Rakhonn…" />
   if (!user) return <Navigate to="/login" replace />
   if (user.role === 'firefighter') return <Field mobileOnly />
   return (
@@ -43,6 +47,7 @@ function Protected() {
         <Route path="/incidents" element={<Incidents />} />
         <Route path="/incidents/:id" element={<IncidentDetail />} />
         <Route path="/calls" element={<CallLogger />} />
+        <Route path="/console" element={<Console />} />
         <Route path="/field" element={<Field />} />
         <Route path="/personnel" element={<Personnel />} />
         <Route path="/assets" element={<Assets />} />

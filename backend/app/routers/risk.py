@@ -84,6 +84,13 @@ def buildings(db: Session = Depends(get_db), u: User = Depends(M)):
         hi = sum(f.severity == "high" for f in fails)
         score = hazard.get(a.occupancy_class[0], 10) + min(25, (a.height_m or 0) * 0.6) + hi * 9 + (len(fails) - hi) * 3 + 0.2 * area.get(a.station_id, 30)
         factors = [f"Occupancy {a.occupancy_class}", f"Height {a.height_m or 0:g} m"]
+        # connection M8 -> M9: officer-approved plan review lowers, open 'needs information' raises building risk
+        if a.status == "cleared_for_inspection":
+            score -= 6
+            factors.append("Plans cleared by the designated officer")
+        elif an and (an.summary or {}).get("result_code") == "needs_information":
+            score += 5
+            factors.append("NOC: information still missing")
         if hi:
             factors.append(f"{hi} high-severity NOC deficiencies")
         if not an:
@@ -92,6 +99,48 @@ def buildings(db: Session = Depends(get_db), u: User = Depends(M)):
                     "score": round(min(100, score), 1), "level": "high" if score >= 60 else "moderate" if score >= 40 else "low",
                     "factors": factors})
     return sorted(out, key=lambda x: -x["score"])
+
+
+@router.get("/data-sources")
+def data_sources(db: Session = Depends(get_db), u: User = Depends(M)):
+    """Each RFP 2.1.4 data source, what the model uses from it and its status in this demo (SME risk-data item)."""
+    r = db.query(RiskRun).order_by(RiskRun.id.desc()).first()
+    n_inc = db.query(Incident).count()
+    rows = [
+        ("Historical incident records", "2.1.4 R01, DI", "Fire Department incident registers and this system's incident log",
+         "Daily fire counts per station, fire type, time of day, season, recent-fire history (7/30 days)",
+         f"Synthetic sample — {n_inc:,} incidents over 3 years", "Used in model", "Migration of real registers (M2) + live incidents (M5)"),
+        ("Weather (temperature, humidity, rain, wind)", "2.1.4 R05", "IMD / State Meteorological Centre",
+         "Max temperature, humidity, rainfall, wind speed, dry-day streak", f"Interim: {r.weather_source if r else 'Open-Meteo'}", "Used in model",
+         "IMD API access to be arranged by DFES"),
+        ("Building inspection & NOC data", "2.1.4 R10", "M8 AI Fire NOC and Fire Prevention inspection files",
+         "Occupancy class, height, open NOC deficiencies, officer clearance", "Sample NOC applications", "Used in building risk", "Live from M8 once in use"),
+        ("Maintenance & equipment readiness", "2.1.4 / 2.1.1", "M4 Fleet & Assets", "Appliances available and kit readiness per station (response capacity)",
+         "Synthetic fleet", "Shown beside risk (readiness)", "Live from M4"),
+        ("Urban data (land use, density, roads)", "2.1.4 R03", "TCP / municipal planning GIS", "Built-up density, road access, industrial estates",
+         "Station base rates and industrial / forest flags (proxy)", "Proxy only", "GIS layers to be requested from TCP / municipalities"),
+        ("Economic / activity data", "2.1.4 R03", "Tourism, industries and commerce departments", "Tourist season, festival days, industrial activity",
+         "Festival calendar (Diwali, Christmas, Shigmo, Carnival) as a feature", "Partly used", "Seasonal tourism and industry data to be requested"),
+        ("Public & emergency signals", "2.1.4 R06", "Approved public/social feeds and emergency agencies", "Early public reports of smoke/fire by area",
+         "Simulated social signals with officer triage", "Shown, not in model", "Approved sources and permissions needed"),
+    ]
+    keys = ["source", "rfp", "owner", "used_for", "demo_status", "in_model", "next_step"]
+    methods = {
+        "model": "Poisson gradient-boosted regression (scikit-learn HistGradientBoostingRegressor) of daily fire count per station; 7-day horizon.",
+        "features": "Station base rate, month/season, day of week, festival day, weather (max temp, humidity, rain, wind), dry-day streak, recent fires (7/30 d).",
+        "benchmark": "Compared every run with a seasonal baseline (same station, same month average).",
+        "metrics_now": (r.metrics if r else None),
+        "validation_plan": [
+            "Rolling-origin back-test: train on months 1..n, test on month n+1, repeated over the last 12 months.",
+            "Report Poisson deviance, mean absolute error, and 'top-20% stations capture' versus the seasonal baseline.",
+            "Calibration check: predicted vs observed fires by risk band; bands are adjusted if they drift.",
+            "Officer review: Station Fire Officers mark each high-risk day as useful / not useful; results shown in the AI register.",
+            "Re-train monthly and after any change in data sources; a model is promoted only if it beats the baseline on the hold-out month.",
+            "Drift watch: alert if input weather or incident patterns move outside the training range.",
+        ],
+        "limits": "Demo uses synthetic incidents and interim weather. Real accuracy is measured only after real registers and IMD data are loaded.",
+    }
+    return {"sources": [dict(zip(keys, x)) for x in rows], "methods": methods}
 
 
 # ---------- early warnings (R08)

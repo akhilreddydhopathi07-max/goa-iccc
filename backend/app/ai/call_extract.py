@@ -19,13 +19,19 @@ PROMPT = """Transcript:
 {t}
 ---
 Goa fire stations: {stations}.
+Station areas (indicative): Pilerne covers Calangute, Candolim, Saligao, Baga; Vasco covers Chicalim, Baina, Sada, Mormugao;
+Margao covers Aquem, Fatorda, Navelim; Panaji covers Miramar, Caranzalem, Altinho, Patto; Porvorim covers Alto Porvorim, Sangolda;
+Mapusa covers Mapusa market, Guirim, Duler; Verna covers Verna industrial estate.
 Return JSON with keys:
 incident_type (one of {types}), severity (low|medium|high|critical), location (as spoken, cleaned),
 landmark, nearest_station (one of the station names or null), persons_trapped (int or null),
 injuries_reported (int or null), caller_name, hazards (list of strings), summary (one sentence, English),
-missing_details (list of what the operator should still ask), confidence (0-1),
+missing_details (list of what the operator should still ask, in English), confidence (0-1),
+language (the caller's language: en|kok|mr|hi|mixed), translation_en (faithful English translation of the whole
+transcript if it is not in English, else null),
 evidence (object: for each of incident_type, severity, location, landmark, persons_trapped, caller_name that you filled,
-the exact words from the transcript that support it, copied verbatim)."""
+the exact words from the transcript that support it, copied verbatim in the original language and script).
+Write location, landmark and summary in English (transliterate place names)."""
 
 
 def extract(transcript: str, station_names: list[str]) -> dict:

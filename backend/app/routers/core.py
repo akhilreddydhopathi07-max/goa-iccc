@@ -40,8 +40,11 @@ def zones(db: Session = Depends(get_db), u: User = Depends(current_user)):
 
 @router.get("/roles")
 def roles(u: User = Depends(current_user)):
-    from ..security import MODULE_ACCESS
-    return {"roles": ROLES, "module_access": {m: sorted(r) for m, r in MODULE_ACCESS.items()}}
+    from ..security import MODULE_ACCESS, STATION_ACCESS
+    return {"roles": ROLES, "module_access": {m: sorted(r) for m, r in MODULE_ACCESS.items()},
+            "station_access": {k: {"view": v[0], "update": v[1]} for k, v in STATION_ACCESS.items()},
+            "station_access_note": "Proposed station-level rights (SME role-access item). Enforced on incidents, dispatch, unit status, "
+                                   "equipment moves and personnel. To be confirmed by DFES before go-live."}
 
 
 # ---------- users (admin)

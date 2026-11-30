@@ -51,8 +51,8 @@ export default function Login() {
         <div className="flex items-center gap-3 relative">
           <div className="bg-white rounded-2xl p-2"><Emblem size={48} /></div>
           <div>
-            <div className="text-2xl font-extrabold">Goa ICCC</div>
-            <div className="text-sm text-white/80">Integrated Command & Control · Goa Fire & Emergency Services</div>
+            <div className="text-2xl font-extrabold">{t('app_title')}</div>
+            <div className="text-sm text-white/80">{t('app_sub')}</div>
           </div>
         </div>
         <div className="relative">
@@ -72,7 +72,7 @@ export default function Login() {
               {LANGS.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}
             </select>
           </div>
-          <div className="lg:hidden flex items-center gap-3 mb-6"><Emblem /><div className="font-extrabold text-fire-700 text-xl">Goa ICCC</div></div>
+          <div className="lg:hidden flex items-center gap-3 mb-6"><Emblem /><div><div className="font-extrabold text-fire-700 text-xl">{t('app_title')}</div><div className="text-xs text-navy-500">{t('app_sub')}</div></div></div>
           <h2 className="text-2xl font-extrabold">{t('sign_in')}</h2>
           <p className="text-sm text-navy-500 mb-6">{t('dept')}</p>
           <form onSubmit={submit} className="card p-6 space-y-4">

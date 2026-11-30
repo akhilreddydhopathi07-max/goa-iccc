@@ -1,4 +1,4 @@
-"""Data model for the Goa ICCC ecosystem (M1–M9). Shared IDs: station, employee, asset, incident, building/application."""
+"""Data model for the Goa Agni Rakhonn platform (M1–M9). Shared IDs: station, employee, asset, incident, building/application."""
 from datetime import datetime, date
 
 from sqlalchemy import (JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, func)
@@ -50,6 +50,12 @@ class User(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_login: Mapped[datetime | None] = mapped_column(DateTime)
     station: Mapped[Station | None] = relationship()
+
+
+class AppMeta(Base):
+    __tablename__ = "app_meta"
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
 
 
 class AuditLog(Base):
@@ -258,7 +264,39 @@ class Asset(Base):
     last_service: Mapped[date | None] = mapped_column(Date)
     warranty_until: Mapped[date | None] = mapped_column(Date)
     purchase_cost: Mapped[float | None] = mapped_column(Float)
+    # V2.1 (SME critical 1): an item of equipment can be carried on a vehicle, or held at a station, store or workshop.
+    serial: Mapped[str | None] = mapped_column(String(40))
+    location_type: Mapped[str] = mapped_column(String(16), default="station")  # vehicle|station|store|workshop
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"), index=True)  # vehicle currently carrying the item
+    home_vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("assets.id"))  # vehicle the item normally belongs to
+    essential: Mapped[bool] = mapped_column(Boolean, default=False)
     station: Mapped[Station] = relationship()
+
+
+class KitRequirement(Base):
+    """Required carried equipment per appliance type (indicative list, to be confirmed by DFES stores)."""
+    __tablename__ = "kit_requirements"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vehicle_category: Mapped[str] = mapped_column(String(60), index=True)
+    item_category: Mapped[str] = mapped_column(String(60))
+    qty: Mapped[int] = mapped_column(Integer, default=1)
+    essential: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class AssetTransfer(Base):
+    __tablename__ = "asset_transfers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=now)
+    action: Mapped[str] = mapped_column(String(16))  # attach|remove|transfer|to_workshop|return
+    from_label: Mapped[str] = mapped_column(String(160))
+    to_label: Mapped[str] = mapped_column(String(160))
+    from_vehicle_id: Mapped[int | None] = mapped_column(Integer)
+    to_vehicle_id: Mapped[int | None] = mapped_column(Integer)
+    from_station_id: Mapped[int | None] = mapped_column(Integer)
+    to_station_id: Mapped[int | None] = mapped_column(Integer)
+    reason: Mapped[str] = mapped_column(String(240))
+    by_user: Mapped[str] = mapped_column(String(64))
 
 
 class MaintenanceRecord(Base):
@@ -347,6 +385,8 @@ class Incident(Base):
     persons_trapped: Mapped[int | None] = mapped_column(Integer)
     received_at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
     dispatched_at: Mapped[datetime | None] = mapped_column(DateTime)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime)  # first station acknowledgement
+    enroute_at: Mapped[datetime | None] = mapped_column(DateTime)  # first appliance leaves the station (turnout end)
     arrived_at: Mapped[datetime | None] = mapped_column(DateTime)
     controlled_at: Mapped[datetime | None] = mapped_column(DateTime)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -358,6 +398,8 @@ class Incident(Base):
     property_saved: Mapped[float] = mapped_column(Float, default=0)
     report_status: Mapped[str] = mapped_column(String(16), default="none")  # none|provisional|final|validated
     created_by: Mapped[str | None] = mapped_column(String(64))
+    ref_112: Mapped[str | None] = mapped_column(String(40))  # ERSS-112 reference carried from the 112 call (sample)
+    call_language: Mapped[str | None] = mapped_column(String(16))
     station: Mapped[Station] = relationship()
 
 
@@ -377,6 +419,8 @@ class CallRecord(Base):
     ai_status: Mapped[str] = mapped_column(String(20), default="pending")
     ai_run_id: Mapped[int | None] = mapped_column(ForeignKey("ai_runs.id"))
     incident_id: Mapped[int | None] = mapped_column(ForeignKey("incidents.id"))
+    ref_112: Mapped[str | None] = mapped_column(String(40))
+    language_hint: Mapped[str | None] = mapped_column(String(16))
 
 
 class IncidentEvent(Base):
@@ -398,7 +442,11 @@ class Deployment(Base):
     crew: Mapped[list | None] = mapped_column(JSON)
     dispatched_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime)
+    enroute_at: Mapped[datetime | None] = mapped_column(DateTime)
+    onscene_at: Mapped[datetime | None] = mapped_column(DateTime)
     released_at: Mapped[datetime | None] = mapped_column(DateTime)
+    updates: Mapped[list | None] = mapped_column(JSON)  # [{status, ts, by, channel}] incl. radio updates during outages
+    recommended: Mapped[bool] = mapped_column(Boolean, default=False)
     asset: Mapped[Asset] = relationship()
 
 
@@ -416,6 +464,39 @@ class Media(Base):
     captured_at: Mapped[datetime | None] = mapped_column(DateTime)
     uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     uploaded_by: Mapped[str | None] = mapped_column(String(64))
+
+
+class Premises(Base):
+    """Verified premises information for crew briefing (owner: Fire Prevention Wing / station)."""
+    __tablename__ = "premises"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    address: Mapped[str] = mapped_column(String(240))
+    keywords: Mapped[str] = mapped_column(String(240))
+    station_id: Mapped[int] = mapped_column(ForeignKey("stations.id"))
+    lat: Mapped[float | None] = mapped_column(Float)
+    lon: Mapped[float | None] = mapped_column(Float)
+    entrance: Mapped[str | None] = mapped_column(String(240))
+    access: Mapped[str | None] = mapped_column(String(240))
+    hazards: Mapped[list | None] = mapped_column(JSON)
+    contact: Mapped[str | None] = mapped_column(String(120))
+    noc_application_id: Mapped[int | None] = mapped_column(ForeignKey("noc_applications.id"))
+    info_owner: Mapped[str] = mapped_column(String(120), default="Station Fire Officer (premises visit)")
+    verified_on: Mapped[date | None] = mapped_column(Date)
+
+
+class WaterPoint(Base):
+    __tablename__ = "water_points"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(24))  # hydrant|static tank|well|river/creek
+    station_id: Mapped[int] = mapped_column(ForeignKey("stations.id"))
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+    capacity: Mapped[str | None] = mapped_column(String(60))
+    status: Mapped[str] = mapped_column(String(16), default="working")
+    owner: Mapped[str] = mapped_column(String(120), default="PWD Water Supply (to be agreed)")
+    verified_on: Mapped[date | None] = mapped_column(Date)
 
 
 # ---------------- M8 NOC ----------------
@@ -446,6 +527,16 @@ class NocApplication(Base):
     portal_note: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String(16), default="goa_online")  # goa_online|manual
     received_by: Mapped[str | None] = mapped_column(String(64))
+    # V2.1 (SME critical 2): building-type verification with the original imported values retained
+    mixed_uses: Mapped[list | None] = mapped_column(JSON)
+    intake_reason: Mapped[str | None] = mapped_column(String(80))
+    portal_link_ref: Mapped[str | None] = mapped_column(String(40))  # Goa Online number when a staff upload belongs to a portal application
+    type_status: Mapped[str] = mapped_column(String(16), default="unverified")  # unverified|verified|corrected
+    verified_by: Mapped[str | None] = mapped_column(String(64))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime)
+    original_values: Mapped[dict | None] = mapped_column(JSON)
+    corrections: Mapped[list | None] = mapped_column(JSON)
+    resolutions: Mapped[dict | None] = mapped_column(JSON)  # declared-vs-drawing differences resolved by the officer
 
 
 class PlanFile(Base):
@@ -460,6 +551,9 @@ class PlanFile(Base):
     checksum: Mapped[str] = mapped_column(String(64))
     content: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    uploaded_by: Mapped[str | None] = mapped_column(String(64))
+    channel: Mapped[str | None] = mapped_column(String(24))  # goa_online|staff_upload
+    note: Mapped[str | None] = mapped_column(String(240))
 
 
 class NocAnalysis(Base):
@@ -503,6 +597,7 @@ class NocFinding(Base):
     decided_by: Mapped[str | None] = mapped_column(String(64))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     bbox: Mapped[list | None] = mapped_column(JSON)  # normalised [x0,y0,x1,y1] of the evidence on the sheet
+    officer_result: Mapped[str | None] = mapped_column(String(16))  # officer-changed result (AI result kept in `result`)
 
 
 # ---------------- M9 Prediction ----------------

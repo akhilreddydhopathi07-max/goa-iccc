@@ -197,36 +197,55 @@ def evaluate(ctx: dict, extracted: dict) -> list[dict]:
             continue
         fix = None if ok else r["fix"].format(req=req, val=fmt(val, r["unit"]))
         out.append({**base, "result": "pass" if ok else "fail", "correction": fix})
-    # cross-check declared vs drawn height
-    dh, eh = ctx.get("declared_height_m"), (extracted.get("building_height_m") or {}).get("value")
-    if dh and eh and abs(float(dh) - float(eh)) > 1.0:
-        out.append(dict(rule_id="CHK-01", group="Application consistency", title="Declared height differs from drawings",
-                        clause="Application data vs plan", severity="medium", result="fail",
-                        extracted_value=f"{float(eh):g} m", required_value=f"Declared {float(dh):g} m",
-                        page=(extracted.get("building_height_m") or {}).get("page"), evidence=None, confidence=None,
-                        correction="Applicant to reconcile the declared building height with the sectional drawings."))
+    # declared-vs-drawing differences are handled as 'Needs information' items by the engine (V2.1)
     return out
 
 
-def summarise(findings: list[dict]) -> dict:
+def evaluate_mixed(ctx: dict, extracted: dict, occupancies: list[str]) -> list[dict]:
+    """Mixed use: apply the rules of every declared/verified use and keep the strictest result per rule."""
+    rank = {"fail": 0, "not_assessable": 1, "pass": 2}
+    best: dict[str, dict] = {}
+    for occ in dict.fromkeys(occupancies):
+        for f in evaluate({**ctx, "occupancy": occ}, extracted):
+            cur = best.get(f["rule_id"])
+            if cur is None or rank[f["result"]] < rank[cur["result"]]:
+                best[f["rule_id"]] = f
+    return list(best.values())
+
+
+KEY_DRAWINGS = {"site plan": "Site plan", "floor plan": "Floor plan(s)", "section": "Sectional drawing"}
+
+
+def summarise(findings: list[dict], needs_info: list[str] | None = None, differences: list[dict] | None = None) -> dict:
+    """V2.1 (SME NOC result correction): 'Needs information' when key plans, evidence or building details are missing or disputed."""
     fails = [f for f in findings if f["result"] == "fail"]
+    na_high = [f for f in findings if f["result"] == "not_assessable" and f["severity"] == "high"]
+    needs = list(needs_info or [])
+    if na_high:
+        needs.append(f"{len(na_high)} serious check(s) cannot be made from the drawings: " + ", ".join(f["title"] for f in na_high[:4]))
+    for d in differences or []:
+        needs.append(f"{d['label']}: application says {d['declared']}, drawings show {d['drawing']}")
     s = {
         "applicable_checks": len(findings),
         "pass": sum(f["result"] == "pass" for f in findings),
         "fail": len(fails),
         "not_assessable": sum(f["result"] == "not_assessable" for f in findings),
         "fail_by_severity": {k: sum(f["severity"] == k for f in fails) for k in ("high", "medium", "low")},
+        "needs_information": needs,
+        "differences": differences or [],
     }
     s["determined_pct"] = round(100 * (s["pass"] + s["fail"]) / max(1, s["applicable_checks"]), 1)
     if s["fail_by_severity"]["high"]:
-        s["recommendation"] = "NOT RECOMMENDED — blocker deficiencies"
+        s["result_code"], s["recommendation"] = "not_recommended", "NOT RECOMMENDED — blocker deficiencies"
+    elif needs:
+        s["result_code"], s["recommendation"] = "needs_information", "NEEDS INFORMATION — key plans, evidence or building details missing"
     elif s["fail"] or s["not_assessable"]:
-        s["recommendation"] = "REQUIRES OFFICER REVIEW"
+        s["result_code"], s["recommendation"] = "officer_review", "REQUIRES OFFICER REVIEW"
     else:
-        s["recommendation"] = "NO DEFICIENCY DETECTED IN DRAWINGS — proceed to inspection"
-    s["decision_rule"] = ("A failed HIGH (blocker) check precludes recommendation. Not-assessable checks are not "
-                          "non-compliance; they are listed for verification. 'No deficiency detected' never means "
-                          "the building is certified safe — the designated officer decides after inspection.")
+        s["result_code"], s["recommendation"] = "no_deficiency", "NO DEFICIENCY DETECTED IN DRAWINGS — proceed to inspection"
+    s["decision_rule"] = ("A failed serious check precludes recommendation. Missing key drawings, unreadable evidence on a serious check, "
+                          "or a difference between the application and the drawings gives 'Needs information' — never a clean pass. "
+                          "'No deficiency detected' never means the building is certified safe; the designated officer decides after inspection.")
     return s
 
 

@@ -94,7 +94,54 @@ def require_roles(*roles: str):
 
 def station_scope(user: User) -> int | None:
     """Station-level roles only see their station; zone/HQ roles see more."""
-    if user.role in ("station_officer", "firefighter", "operator") and user.station_id:
+    if user.role in ("firefighter",) and user.station_id:
+        return user.station_id
+    if user.role == "operator" and user.station_id and not _is_hq_user(user):
+        return user.station_id
+    return None
+
+
+# V2.1 (SME role-access item): which stations each role may VIEW and UPDATE. Proposed; to be confirmed by DFES.
+STATION_ACCESS = {
+    "admin": ("All stations", "All stations"),
+    "director": ("All stations", "All stations"),
+    "zonal_officer": ("All stations", "Stations in own zone"),
+    "station_officer": ("All stations (read-only outside own station)", "Own station only"),
+    "operator": ("All stations (HQ Control Room) / own station (station Watch Room)", "All stations (HQ) / own station (Watch Room)"),
+    "stores": ("All stations — equipment and fleet", "Equipment moves and work orders at all stations"),
+    "hr": ("All stations — personnel", "Personnel records only"),
+    "noc_officer": ("NOC applications — all areas", "NOC applications only"),
+    "analyst": ("All stations", "None (read-only)"),
+    "firefighter": ("Own station and own calls", "Own calls and duty status"),
+}
+
+
+def _is_hq_user(user: User) -> bool:
+    return bool(user.station and user.station.is_hq)
+
+
+def can_update_station(user: User, station_id: int | None) -> bool:
+    """Update rights by station: own station for station roles, own zone for zonal officers, all for HQ roles."""
+    if user.role in ("admin", "director", "stores"):
+        return True
+    if user.role in ("analyst", "hr", "noc_officer"):
+        return False
+    if _is_hq_user(user):
+        return True
+    if user.role == "zonal_officer":
+        if station_id is None:
+            return True
+        from .models import Station
+        from .db import SessionLocal
+        with SessionLocal() as db:
+            st = db.get(Station, station_id)
+            return bool(st and st.zone_id == user.zone_id)
+    return station_id is not None and station_id == user.station_id
+
+
+def personnel_scope(user: User) -> int | None:
+    """Personnel data stays station-scoped for station roles (privacy)."""
+    if user.role in ("station_officer", "firefighter", "operator") and user.station_id and not _is_hq_user(user):
         return user.station_id
     return None
 

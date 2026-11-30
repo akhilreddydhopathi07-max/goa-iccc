@@ -30,18 +30,18 @@ function App() {
           <button onClick={logout}><LogOut size={18} /></button>
         </div>
         <div className="grid grid-cols-3 gap-2 mt-4 text-center">
-          <div className="bg-white/15 rounded-xl py-2"><div className="text-xl font-extrabold">{data.incidents.length}</div><div className="text-[10px]">Active calls</div></div>
-          <div className="bg-white/15 rounded-xl py-2"><div className="text-xl font-extrabold">{data.appliances.filter((a: any) => a.status === 'available').length}/{data.appliances.length}</div><div className="text-[10px]">Appliances ready</div></div>
+          <div className="bg-white/15 rounded-xl py-2"><div className="text-xl font-extrabold">{data.incidents.length}</div><div className="text-[10px]">{t('active_calls')}</div></div>
+          <div className="bg-white/15 rounded-xl py-2"><div className="text-xl font-extrabold">{data.appliances.filter((a: any) => a.status === 'available').length}/{data.appliances.length}</div><div className="text-[10px]">{t('appliances_ready')}</div></div>
           <div className="bg-white/15 rounded-xl py-2"><div className="text-xl font-extrabold">{data.crew.on_duty}</div><div className="text-[10px]">{t('crew_on_duty')}</div></div>
         </div>
       </div>
       {emp && (
         <div className="mx-4 -mt-3 card p-3 flex items-center gap-3">
           <UserCheck size={20} className="text-coast-600" />
-          <div className="flex-1 text-sm"><b>My duty</b> · <Badge v={emp.duty_status} /></div>
+          <div className="flex-1 text-sm"><b>{t('my_duty')}</b> · <Badge v={emp.duty_status} /></div>
           <button className={emp.duty_status === 'on_duty' ? 'btn-ghost btn-sm' : 'btn-coast btn-sm'}
             onClick={() => act(() => api.post(`/personnel/employees/${emp.id}/duty`, { status: emp.duty_status === 'on_duty' ? 'off_duty' : 'on_duty' }))}>
-            {emp.duty_status === 'on_duty' ? 'Go off duty' : 'Report on duty'}
+            {emp.duty_status === 'on_duty' ? t('go_off_duty') : t('report_on_duty')}
           </button>
         </div>
       )}
@@ -51,11 +51,20 @@ function App() {
           <div key={i.id} className="card p-4">
             <div className="flex items-center gap-2"><Flame size={16} className="text-fire-600" /><b className="text-sm">{i.incident_type}</b><span className="ml-auto"><Badge v={i.status} /></span></div>
             <div className="text-sm text-navy-600 mt-1 flex gap-1"><MapPin size={14} className="mt-0.5 shrink-0" />{i.location}</div>
-            {i.our_appliances.length > 0 && <div className="text-xs text-navy-400 mt-1">Our appliances: {i.our_appliances.join(', ')}</div>}
+            {(i.our_deployments || []).map((d: any) => {
+              const next = d.state === 'sent' ? 'acknowledged' : d.state === 'acknowledged' ? 'en_route' : d.state === 'en_route' ? 'on_scene' : null
+              return (
+                <div key={d.id} className={`mt-3 rounded-2xl p-3 ${d.no_reply ? 'bg-fire-100 ring-2 ring-fire-400' : 'bg-cream'}`}>
+                  <div className="flex items-center text-sm"><Truck size={16} className="mr-1" /><b>{d.asset_code}</b><span className="ml-auto chip bg-white text-navy-700">{t(`st_${d.state}`)}</span></div>
+                  {d.no_reply && <div className="text-xs font-bold text-fire-700 mt-1">{t('no_reply')} · {d.waiting_sec}s</div>}
+                  {next && <button className={`w-full mt-2 rounded-2xl py-4 text-lg font-extrabold text-white ${next === 'acknowledged' ? 'bg-fire-600' : next === 'en_route' ? 'bg-saffron-500' : 'bg-coast-600'}`}
+                    onClick={() => act(() => api.post(`/incidents/${i.id}/deployments/${d.id}/status`, { status: next, channel: 'app' }))}>{next === 'acknowledged' ? t('acknowledge') : t(`st_${next}`)}</button>}
+                </div>
+              )
+            })}
             <div className="flex flex-wrap gap-2 mt-3">
-              {i.our_appliances.length > 0 && !i.acknowledged && <button className="btn-saffron btn-sm" onClick={() => act(() => api.post(`/field/incidents/${i.id}/ack`))}><CheckCircle2 size={14} />Acknowledge</button>}
-              {NEXT[i.status] && <button className="btn-primary btn-sm" onClick={() => act(() => api.post(`/incidents/${i.id}/status`, { status: NEXT[i.status][0] }))}>{NEXT[i.status][1]}</button>}
-              <label className="btn-ghost btn-sm cursor-pointer"><Camera size={14} />Photo
+              {['on_scene', 'under_control'].includes(i.status) && <button className="btn-primary" onClick={() => act(() => api.post(`/incidents/${i.id}/status`, { status: NEXT[i.status][0] }))}><CheckCircle2 size={16} />{NEXT[i.status][1]}</button>}
+              <label className="btn-ghost cursor-pointer"><Camera size={16} />{t('photo_video')}
                 <input type="file" accept="image/*,video/*" capture="environment" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) { const fd = new FormData(); fd.append('file', f); fd.append('kind', f.type.startsWith('video') ? 'video' : 'photo'); fd.append('captured_at', new Date().toISOString().slice(0, 19)); act(() => api.upload(`/incidents/${i.id}/media`, fd)) } }} />
               </label>
             </div>
@@ -64,12 +73,12 @@ function App() {
               <button className="btn-navy btn-sm" disabled={!note} onClick={() => act(async () => { await api.post(`/incidents/${i.id}/events`, { kind: 'comm', text: note, channel: 'mobile' }); setNote('') })}><Send size={14} /></button>
             </div>
           </div>
-        )) : <div className="text-center text-sm text-navy-400 py-10">No active calls for your station.</div>)}
+        )) : <div className="text-center text-sm text-navy-400 py-10">{t('no_active')}</div>)}
         {tab === 'appliances' && data.appliances.map((a: any) => <Appliance key={a.id} a={a} onDone={reload} />)}
         {tab === 'leave' && <LeaveForm leave={data.leave} onDone={reload} />}
       </div>
       <nav className="grid grid-cols-3 border-t border-navy-100 bg-white sticky bottom-0">
-        {[['incidents', Flame, 'Calls'], ['appliances', Truck, 'Appliances'], ['leave', ClipboardCheck, 'Leave']].map(([id, Icon, l]: any) => (
+        {[['incidents', Flame, t('calls')], ['appliances', Truck, t('units')], ['leave', ClipboardCheck, 'Leave']].map(([id, Icon, l]: any) => (
           <button key={id} onClick={() => setTab(id)} className={`py-3 flex flex-col items-center text-[11px] font-semibold ${tab === id ? 'text-fire-700' : 'text-navy-400'}`}><Icon size={20} />{l}</button>
         ))}
       </nav>

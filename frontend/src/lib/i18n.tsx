@@ -7,7 +7,8 @@ export const LANGS: { code: Lang; label: string }[] = [
 
 // UI strings (RFP S04). Translations to be reviewed by GFS language officers before go-live.
 const D: Record<string, Record<Lang, string>> = {
-  app_title: { en: 'Goa ICCC', hi: 'गोवा आईसीसीसी', mr: 'गोवा आयसीसीसी', kok: 'गोंय आयसीसीसी' },
+  app_title: { en: 'Goa Agni Rakhonn', hi: 'गोवा अग्नि राखण', mr: 'गोवा अग्नी राखण', kok: 'गोंय अग्नी राखण' },
+  app_sub: { en: 'Integrated Goa Fire & Emergency Services Platform', hi: 'एकीकृत गोवा अग्निशमन एवं आपातकालीन सेवा प्लेटफ़ॉर्म', mr: 'एकात्मिक गोवा अग्निशमन व आपत्कालीन सेवा प्लॅटफॉर्म', kok: 'एकवटीत गोंय उजो आनी आपत्कालीन सेवा प्लॅटफॉर्म' },
   dept: { en: 'Goa Fire & Emergency Services', hi: 'गोवा अग्निशमन एवं आपातकालीन सेवाएँ', mr: 'गोवा अग्निशमन व आपत्कालीन सेवा', kok: 'गोंय उजो आनी आपत्कालीन सेवा' },
   nav_dashboard: { en: 'Command Dashboard', hi: 'कमांड डैशबोर्ड', mr: 'कमांड डॅशबोर्ड', kok: 'कमांड डॅशबोर्ड' },
   nav_incidents: { en: 'Incidents', hi: 'घटनाएँ', mr: 'घटना', kok: 'घडणुको' },
@@ -43,7 +44,30 @@ const D: Record<string, Record<Lang, string>> = {
   nav_help: { en: 'Help & glossary', hi: 'सहायता व शब्दावली', mr: 'मदत व शब्दसूची', kok: 'मदत आनी शब्दावळ' },
   simple_view: { en: 'Simple', hi: 'सरल', mr: 'सोपे', kok: 'सोपें' },
   detailed_view: { en: 'Detailed', hi: 'विस्तृत', mr: 'सविस्तर', kok: 'सविस्तर' },
-  synthetic: { en: 'Demo environment · synthetic data', hi: 'डेमो वातावरण · कृत्रिम डेटा', mr: 'डेमो वातावरण · कृत्रिम डेटा', kok: 'डेमो वातावरण · कृत्रिम डेटा' },
+  synthetic: { en: 'DEMO · all data and connections are simulated', hi: 'डेमो · सभी डेटा और कनेक्शन नकली (सिम्युलेटेड) हैं', mr: 'डेमो · सर्व डेटा व जोडण्या नकली (सिम्युलेटेड) आहेत', kok: 'डेमो · सगळो डेटा आनी जोडण्यो नकली (सिम्युलेटेड)' },
+  nav_console: { en: 'Watch Room Console', hi: 'वॉच रूम कंसोल', mr: 'वॉच रूम कन्सोल', kok: 'वॉच रूम कन्सोल' },
+  calls: { en: 'Calls', hi: 'कॉल', mr: 'कॉल', kok: 'कॉल' },
+  units: { en: 'Units', hi: 'वाहन इकाइयाँ', mr: 'वाहन तुकड्या', kok: 'गाडयो' },
+  timeline: { en: 'Timeline', hi: 'समयरेखा', mr: 'वेळरेषा', kok: 'वेळरेखा' },
+  st_sent: { en: 'Alert sent', hi: 'अलर्ट भेजा', mr: 'सूचना पाठवली', kok: 'सुचोवणी धाडली' },
+  st_acknowledged: { en: 'Acknowledged', hi: 'स्वीकार किया', mr: 'स्वीकारले', kok: 'मान्य केलें' },
+  st_en_route: { en: 'En route', hi: 'रास्ते में', mr: 'मार्गावर', kok: 'वाटेर' },
+  st_on_scene: { en: 'On scene', hi: 'घटनास्थल पर', mr: 'घटनास्थळी', kok: 'जाग्यार' },
+  st_released: { en: 'Released', hi: 'मुक्त', mr: 'मोकळे', kok: 'मोकळें' },
+  no_reply: { en: 'No reply', hi: 'कोई जवाब नहीं', mr: 'उत्तर नाही', kok: 'जाप ना' },
+  acknowledge: { en: 'Acknowledge', hi: 'स्वीकार करें', mr: 'स्वीकारा', kok: 'मान्य करात' },
+  my_duty: { en: 'My duty', hi: 'मेरी ड्यूटी', mr: 'माझी ड्युटी', kok: 'म्हजी ड्युटी' },
+  report_on_duty: { en: 'Report on duty', hi: 'ड्यूटी पर हाज़िर', mr: 'ड्युटीवर हजर', kok: 'ड्युटीर हाजीर' },
+  go_off_duty: { en: 'Go off duty', hi: 'ड्यूटी समाप्त', mr: 'ड्युटी संपवा', kok: 'ड्युटी सोडात' },
+  active_calls: { en: 'Active calls', hi: 'सक्रिय कॉल', mr: 'सक्रिय कॉल', kok: 'सक्रिय कॉल' },
+  appliances_ready: { en: 'Appliances ready', hi: 'तैयार वाहन', mr: 'तयार वाहने', kok: 'तयार गाडयो' },
+  photo_video: { en: 'Photo / video', hi: 'फ़ोटो / वीडियो', mr: 'फोटो / व्हिडिओ', kok: 'फोटो / व्हिडिओ' },
+  our_appliances: { en: 'Our appliances', hi: 'हमारे वाहन', mr: 'आमची वाहने', kok: 'आमच्यो गाडयो' },
+  no_active: { en: 'No active calls for your station.', hi: 'आपके स्टेशन के लिए कोई सक्रिय कॉल नहीं।', mr: 'आपल्या केंद्रासाठी सक्रिय कॉल नाहीत.', kok: 'तुमच्या केंद्राखातीर सक्रिय कॉल नात.' },
+  briefing: { en: 'Crew briefing', hi: 'दल ब्रीफ़िंग', mr: 'पथक माहिती', kok: 'पथक माहिती' },
+  caller_language: { en: "Caller's language", hi: 'कॉल करने वाले की भाषा', mr: 'कॉल करणाऱ्याची भाषा', kok: 'आपोवप्याची भास' },
+  kit_complete: { en: 'Kit complete', hi: 'उपकरण पूरे', mr: 'साहित्य पूर्ण', kok: 'साहित्य पुराय' },
+  kit_short: { en: 'Kit short', hi: 'उपकरण कम', mr: 'साहित्य कमी', kok: 'साहित्य उणें' },
 }
 
 const Ctx = createContext<{ lang: Lang; setLang: (l: Lang) => void; t: (k: string) => string }>(null as any)

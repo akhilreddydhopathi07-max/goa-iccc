@@ -1,6 +1,7 @@
 import { ArrowUpCircle, Camera, MessageSquare, Printer, Radio, Truck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
+import { BriefingCard, MediaTile, RecommendPanel, UnitsPanel } from '../components/IncidentOps'
 import PageGuide from '../components/PageGuide'
 import { Badge, Card, ErrorBox, fmtDT, inr, Modal, PageHeader, Spinner, useApi } from '../components/ui'
 import { api } from '../lib/api'
@@ -20,16 +21,13 @@ export default function IncidentDetail() {
   const [escReason, setEscReason] = useState('')
   const [msg, setMsg] = useState('')
   const [outcome, setOutcome] = useState<any>(null)
-  const [media, setMedia] = useState<Record<number, string>>({})
   useEffect(() => {
-    i?.media?.filter((m: any) => m.mime.startsWith('image/') && !media[m.id]).forEach((m: any) =>
-      api.blobUrl(`/incidents/media/${m.id}`).then((u) => setMedia((x) => ({ ...x, [m.id]: u }))))
     if (i && !outcome) setOutcome({ cause: i.cause || '', casualties: i.casualties, injuries: i.injuries, rescues: i.rescues, property_loss: i.property_loss, property_saved: i.property_saved })
   }, [i])
   useEffect(() => { const t = setInterval(reload, 15000); return () => clearInterval(t) }, [])
   if (!i) return <Spinner />
   const act = async (fn: () => Promise<any>) => { setErr(null); try { await fn(); reload() } catch (e: any) { setErr(e.message) } }
-  const isActive = i.status !== 'closed'
+  const isActive = i.status !== 'closed' && i.can_update
 
   return (
     <div>
@@ -41,8 +39,10 @@ export default function IncidentDetail() {
           <button className="btn-ghost" onClick={() => window.print()}><Printer size={16} />Report</button>
         </>} />
       <ErrorBox msg={err} />
+      {!i.can_update && <div className="mb-4 rounded-xl bg-navy-50 border border-navy-100 px-4 py-2 text-sm text-navy-700">View only — this incident belongs to {i.station_name}. Your role can update incidents of your own station or zone (see Help → Who can do what).</div>}
+      {i.ref_112 && <div className="mb-3 text-xs"><span className="chip bg-navy-600 text-white">112 ref {i.ref_112}</span> {i.call_language && <span className="chip bg-navy-50 text-navy-600 ml-1">Caller language: {i.call_language}</span>}</div>}
       <PageGuide id="M5" />
-      <Stepper i={i} onNext={() => NEXT[i.status] && (i.status === 'received' ? setDisp(true) : act(() => api.post(`/incidents/${id}/status`, { status: NEXT[i.status] })))} />
+      {i.can_update && <Stepper i={i} onNext={() => NEXT[i.status] && (i.status === 'received' ? setDisp(true) : act(() => api.post(`/incidents/${id}/status`, { status: NEXT[i.status] })))} />}
       <Modal open={esc} onClose={() => setEsc(false)} title={`Escalate to Level ${LV[Math.min(3, i.level)]}`}>
         <p className="text-sm text-navy-600 mb-3">Level {LV[Math.min(3, i.level)]} alerts {i.level + 1 >= 3 ? 'the Director, Deputy Director, Divisional Officer and all Station Fire Officers' : 'the Zonal Control Room, HQ and senior officers'}. Give the reason in one line.</p>
         <input className="input" autoFocus value={escReason} onChange={(e) => setEscReason(e.target.value)} placeholder="e.g. fire spreading to adjoining shops" />
@@ -58,8 +58,8 @@ export default function IncidentDetail() {
               <Info l="Caller">{i.caller_name || '—'} {i.caller_phone && <div className="text-xs text-navy-400">{i.caller_phone}</div>}</Info>
               <Info l="Landmark">{i.landmark || '—'}</Info><Info l="Report">{i.report_status}</Info><Info l="Response time">{i.response_min ? `${i.response_min} min` : '—'}</Info>
             </div>
-            <div className="grid grid-cols-5 gap-2 mt-5">
-              {[['Received', i.received_at], ['Dispatched', i.dispatched_at], ['On scene', i.arrived_at], ['Under control', i.controlled_at], ['Closed', i.closed_at]].map(([l, v]) => (
+            <div className="grid grid-cols-7 gap-2 mt-5">
+              {[['Received', i.received_at], ['Dispatched', i.dispatched_at], ['Acknowledged', i.acknowledged_at], ['Left station', i.enroute_at], ['On scene', i.arrived_at], ['Under control', i.controlled_at], ['Closed', i.closed_at]].map(([l, v]) => (
                 <div key={l} className={`rounded-xl p-2 text-center ${v ? 'bg-coast-50 border border-coast-100' : 'bg-navy-50/50 border border-dashed border-navy-200'}`}>
                   <div className="text-[10px] uppercase font-bold text-navy-400">{l}</div><div className="text-xs font-semibold">{v ? new Date(v + 'Z').toLocaleTimeString('en-IN', { timeStyle: 'short' }) : '—'}</div>
                 </div>
@@ -90,30 +90,20 @@ export default function IncidentDetail() {
               }} />
             </label>}>
             {!i.media.length ? <div className="text-sm text-navy-400">No photos, video, drone or TV footage uploaded yet.</div> : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {i.media.map((m: any) => (
-                  <div key={m.id} className="rounded-xl border border-navy-100 overflow-hidden">
-                    {media[m.id] ? <img src={media[m.id]} className="h-28 w-full object-cover" /> : <div className="h-28 bg-navy-50 flex items-center justify-center text-xs text-navy-400">{m.kind}</div>}
-                    <div className="p-2 text-[11px] text-navy-500 truncate">{m.filename}<br />{fmtDT(m.uploaded_at)} · {m.uploaded_by}</div>
-                  </div>
-                ))}
-              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">{i.media.map((m: any) => <MediaTile key={m.id} m={m} />)}</div>
             )}
           </Card>
         </div>
         <div className="space-y-6">
-          <Card title="Deployed resources">
-            {!i.deployments.length ? <div className="text-sm text-navy-400">Nothing dispatched yet.</div> : i.deployments.map((d: any) => (
-              <div key={d.id} className="flex items-center gap-3 py-2 border-b border-navy-50 last:border-0">
-                <Truck size={18} className="text-fire-600" />
-                <div className="flex-1"><div className="text-sm font-semibold">{d.asset_code} · {d.asset_category}</div>
-                  <div className="text-xs text-navy-400">{d.asset_station} · {d.acknowledged_at ? 'acknowledged' : 'awaiting ack'}{d.released_at ? ' · released' : ''}</div></div>
-              </div>
-            ))}
+          {isActive && !i.deployments.length && <Card title="Dispatch suggestions"><RecommendPanel iid={id!} onDone={reload} compact /></Card>}
+          <Card title="Units — station alert and status">
+            <UnitsPanel iid={id!} deployments={i.deployments} canUpdate={i.can_update && i.status !== 'closed'} onChange={reload} />
           </Card>
+          <Card title="Crew briefing"><BriefingCard iid={id!} /></Card>
           {i.calls?.map((c: any) => (
             <Card key={c.id} title={<span className="flex items-center gap-2"><Radio size={14} />AI call transcript</span>}>
               <p className="text-sm italic text-navy-600">“{c.transcript}”</p>
+              {c.extracted?.translation_en && <p className="text-xs text-navy-600 mt-2"><b>English:</b> {c.extracted.translation_en}</p>}
               {c.extracted?.summary && <p className="text-xs text-navy-500 mt-2">AI summary: {c.extracted.summary}</p>}
             </Card>
           ))}
@@ -180,7 +170,9 @@ function DispatchModal({ open, onClose, id, onDone }: { open: boolean; onClose: 
     try { await api.post(`/incidents/${id}/dispatch`, { asset_ids: sel, crew: ['Leading Fireman', 'Driver Operator', 'Firemen x3'] }); setSel([]); onDone() } catch (e: any) { setErr(e.message) }
   }
   return (
-    <Modal open={open} onClose={onClose} title="Dispatch — nearest available appliances" wide>
+    <Modal open={open} onClose={onClose} title="Dispatch — suggested appliances" wide>
+      {open && <div className="mb-4"><RecommendPanel iid={id} onDone={onDone} /></div>}
+      <div className="label">Or choose any other available appliance by station</div>
       {!data ? <Spinner /> : (
         <div className="space-y-2 max-h-[60vh] overflow-y-auto">
           {data.slice(0, 8).map((s) => (

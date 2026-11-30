@@ -60,7 +60,7 @@ export default function Dashboard() {
           <GoaMap points={points} height={440} />
           <div className="flex flex-wrap gap-4 text-xs text-navy-500 mt-3">
             {layer === 'readiness'
-              ? <><Legend2 c={READY_COLOR.green} l="Ready" /><Legend2 c={READY_COLOR.amber} l="Stretched (≤1 appliance or <5 crew)" /><Legend2 c={READY_COLOR.red} l="No appliance available" /></>
+              ? <><Legend2 c={READY_COLOR.green} l="Ready" /><Legend2 c={READY_COLOR.amber} l="Stretched (≤1 appliance, <5 crew or essential kit missing)" /><Legend2 c={READY_COLOR.red} l="No appliance available" /></>
               : Object.entries(RISK_COLOR).map(([k, c]) => <Legend2 key={k} c={c} l={k.replace('_', ' ')} />)}
             <Legend2 c="#7F1717" l="Active incident" />
           </div>
@@ -96,12 +96,7 @@ export default function Dashboard() {
       </div>
       {!k ? <Spinner /> : (
         <>
-          <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-            <Stat tone="navy" icon={<Clock />} label={t('avg_response')} value={`${k.kpi.avg_response_min ?? '—'} min`} sub={k.kpi.definitions.response} />
-            <Stat tone="saffron" icon={<Gauge />} label={t('avg_control')} value={`${k.kpi.avg_time_to_control_min ?? '—'} min`} sub={k.kpi.definitions.control} />
-            <Stat tone="coast" icon={<ShieldCheck />} label={t('no_casualty')} value={`${k.kpi.pct_without_casualties}%`} sub={`${k.incidents.toLocaleString('en-IN')} incidents in period`} />
-            <Stat tone="fire" icon={<Users />} label="Outcomes" value={`${k.outcomes.rescues} rescues`} sub={`${k.outcomes.injuries} injuries · ${k.outcomes.casualties} fatalities`} />
-          </div>
+          <RequiredKpis k={k} />
           <div className="grid xl:grid-cols-2 gap-6 mb-6">
             <Card title="Monthly incidents: fire vs rescue">
               <ResponsiveContainer width="100%" height={380}>
@@ -154,11 +149,13 @@ function Legend2({ c, l }: { c: string; l: string }) {
 
 function Briefing({ o }: { o: any }) {
   const risky = o.stations.filter((s: any) => ['high', 'very_high'].includes(s.risk_today)).map((s: any) => s.name)
-  const stretched = o.stations.filter((s: any) => !s.is_hq && s.readiness !== 'green').map((s: any) => s.name)
+  const kit = o.stations.flatMap((s: any) => s.kit_short || [])
+  const stretched = o.stations.filter((s: any) => !s.is_hq && s.readiness !== 'green' && !(s.kit_short?.length && s.vehicles.available > 1)).map((s: any) => s.name)
   const big = o.active_incidents.filter((i: any) => i.level >= 2)
   const lines = [
     o.active_incidents.length ? `${o.active_incidents.length} incident(s) are active${big.length ? `, ${big.length} of them Level II or above (${big.map((i: any) => i.station).join(', ')})` : ''}.` : 'No incident is active right now.',
     stretched.length ? `${stretched.join(', ')} ${stretched.length > 1 ? 'are' : 'is'} stretched — few appliances or crew free.` : 'Every station has appliances and crew available.',
+    kit.length ? `${kit.length} available appliance(s) are missing essential carried kit (${kit.slice(0, 5).join(', ')}${kit.length > 5 ? '…' : ''}) — see Fleet & Assets → Kit readiness.` : '',
     risky.length ? `Fire risk is high today around ${risky.join(', ')}.` : 'Fire risk is normal across Goa today.',
     o.noc_pending ? `${o.noc_pending} NOC application(s) are waiting for review.` : '',
   ].filter(Boolean)
@@ -166,6 +163,43 @@ function Briefing({ o }: { o: any }) {
     <div className="card p-5 mb-6 border-l-4 border-l-fire-500">
       <div className="label">Right now, in plain words</div>
       <ul className="text-[15px] text-navy-800 space-y-1">{lines.map((l) => <li key={l}>• {l}</li>)}</ul>
+    </div>
+  )
+}
+
+const BCOL: Record<string, string> = { call_processing: '#1E3A8A', acknowledgement: '#F59E0B', turnout: '#C62828', travel: '#14A090' }
+
+/** The three KPIs the RFP names, with their formulas, plus where the response time goes (SME KPI item). */
+function RequiredKpis({ k }: { k: any }) {
+  const [r, c, cf] = k.required
+  const total = k.breakdown.reduce((n: number, b: any) => n + (b.median || 0), 0)
+  return (
+    <div className="card p-5 mb-6">
+      <div className="flex items-center gap-2 mb-3"><b>Required KPIs (RFP 2.1.2)</b><span className="text-xs text-navy-400">{k.incidents.toLocaleString('en-IN')} incidents in period · formulas shown under each value</span></div>
+      <div className="grid md:grid-cols-3 gap-4">
+        <div className="rounded-xl bg-navy-50/60 p-4"><div className="label flex items-center gap-1"><Clock size={12} />{r.label}</div>
+          <div className="text-3xl font-extrabold text-navy-800">{r.median ?? '—'} <span className="text-base">min</span></div>
+          <div className="text-xs text-navy-600">median · average {r.avg} · 90% within {r.p90} min · {r.within_target_pct}% within {r.target_min} min*</div>
+          <div className="text-[11px] text-navy-400 mt-2">{r.formula}</div></div>
+        <div className="rounded-xl bg-saffron-50/70 p-4"><div className="label flex items-center gap-1"><Gauge size={12} />{c.label}</div>
+          <div className="text-3xl font-extrabold text-navy-800">{c.median ?? '—'} <span className="text-base">min</span></div>
+          <div className="text-xs text-navy-600">median · average {c.avg} · 90% within {c.p90} min · {c.n.toLocaleString('en-IN')} fires</div>
+          <div className="text-[11px] text-navy-400 mt-2">{c.formula}</div></div>
+        <div className="rounded-xl bg-coast-50/70 p-4"><div className="label flex items-center gap-1"><ShieldCheck size={12} />{cf.label}</div>
+          <div className="text-3xl font-extrabold text-navy-800">{cf.value}%</div>
+          <div className="text-xs text-navy-600">{cf.n.toLocaleString('en-IN')} closed incidents · {k.outcomes.injuries} injuries · {k.outcomes.casualties} fatalities</div>
+          <div className="text-[11px] text-navy-400 mt-2">{cf.formula}</div></div>
+      </div>
+      <div className="mt-4">
+        <div className="label">Where the response time goes (median minutes per stage)</div>
+        <div className="flex h-7 rounded-lg overflow-hidden text-[11px] text-white font-semibold">
+          {k.breakdown.map((b: any) => <div key={b.key} style={{ width: `${(100 * (b.median || 0)) / Math.max(0.1, total)}%`, background: BCOL[b.key] }} className="flex items-center justify-center truncate px-1" title={b.formula}>{b.label} {b.median}′</div>)}
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-2 text-[11px] text-navy-500">
+          {k.breakdown.map((b: any) => <div key={b.key}><span className="inline-block w-2 h-2 rounded-full mr-1" style={{ background: BCOL[b.key] }} /><b>{b.label}</b>: median {b.median}, 90% within {b.p90} min — {b.formula}</div>)}
+        </div>
+        <div className="text-[10px] text-navy-400 mt-2">* {r.target_note} The stage breakdown, median and 90th-percentile views are additions to the three required KPIs.</div>
+      </div>
     </div>
   )
 }

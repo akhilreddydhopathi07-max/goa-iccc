@@ -4,12 +4,14 @@ import math
 import random
 from datetime import date, datetime, timedelta
 
+from pathlib import Path
+
 import fitz  # PyMuPDF
 from sqlalchemy import insert
 
 from .ai.risk_model import festival
 from .ai.weather import climatology
-from .models import (Asset, Attendance, BackupJob, CallRecord, Deployment, Document, EarlyWarning, Employee,
+from .models import (Asset, AssetTransfer, KitRequirement, Media, Premises, WaterPoint, Attendance, BackupJob, CallRecord, Deployment, Document, EarlyWarning, Employee,
                      Incident, IncidentEvent, Inspection, Integration, LeaveRequest, MaintenanceRecord, MigrationBatch,
                      NocApplication, Notification, PlanFile, ProcurementRequest, SocialSignal, Station, TrainingRecord,
                      User, WorkOrder, Zone)
@@ -51,7 +53,27 @@ VEHICLES = [("Water Tender", "Tata LPT 1613 WT"), ("Fire Tender", "Ashok Leyland
             ("Turntable Ladder", "Magirus TTL 32 m"), ("Hydraulic Platform", "Bronto HP 42 m"),
             ("Fire Motor Cycle", "Bajaj Mist Bike")]
 EQUIPMENT = ["Breathing apparatus set", "Hydraulic rescue cutter", "Portable fire pump", "Thermal imaging camera",
-             "Inflatable rescue boat", "Chain saw", "Gas leak detector", "Lighting tower", "Fire entry suit"]
+             "Inflatable rescue boat", "Chain saw", "Gas leak detector", "Lighting tower", "Fire entry suit",
+             "Delivery hose set", "First-aid kit"]
+# Indicative carried-kit list per appliance (item, qty, essential) — to be confirmed with DFES stores (SME critical 1).
+KIT = {
+    "Water Tender": [("Breathing apparatus set", 2, True), ("Delivery hose set", 1, True), ("Portable fire pump", 1, False),
+                     ("Thermal imaging camera", 1, False), ("First-aid kit", 1, True)],
+    "Fire Tender": [("Breathing apparatus set", 2, True), ("Delivery hose set", 1, True), ("Thermal imaging camera", 1, False),
+                    ("First-aid kit", 1, True)],
+    "Emergency Rescue Tender": [("Hydraulic rescue cutter", 1, True), ("Chain saw", 1, True), ("Breathing apparatus set", 2, True),
+                                ("Lighting tower", 1, False), ("Gas leak detector", 1, False), ("First-aid kit", 1, True)],
+    "Quick Response Vehicle": [("Breathing apparatus set", 1, True), ("Gas leak detector", 1, False), ("First-aid kit", 1, True)],
+    "Water Bowser": [("Delivery hose set", 1, True)],
+    "Foam Tender": [("Breathing apparatus set", 2, True), ("Fire entry suit", 1, False), ("Delivery hose set", 1, True)],
+    "Turntable Ladder": [("Breathing apparatus set", 2, True), ("First-aid kit", 1, True)],
+    "Hydraulic Platform": [("Breathing apparatus set", 2, True), ("First-aid kit", 1, True)],
+    "Fire Motor Cycle": [("First-aid kit", 1, True)],
+}
+EQUIP_SERVICE = {"Breathing apparatus set": "Cylinder hydro-test and mask fit check", "Thermal imaging camera": "Calibration and battery test",
+                 "Hydraulic rescue cutter": "Hydraulic pressure test", "Portable fire pump": "Pump run test", "Chain saw": "Chain and engine service",
+                 "Gas leak detector": "Sensor calibration", "Lighting tower": "Generator service", "Fire entry suit": "Seam and visor inspection",
+                 "Delivery hose set": "Hose pressure test", "First-aid kit": "Contents check and restock", "Inflatable rescue boat": "Hull and outboard service"}
 
 FIRE_TYPES_W = [("Building fire", 10), ("Residential fire", 14), ("Commercial fire", 9), ("Industrial fire", 4),
                 ("Vehicle fire", 8), ("Grass / bush fire", 20), ("Forest fire", 3), ("LPG / gas leak", 6),
@@ -106,6 +128,7 @@ def sha(b: bytes) -> str:
 def make_plan_pdf(spec: dict) -> bytes:
     doc = fitz.open()
     W, H = 842, 595  # A4 landscape
+    nsheets = 2 if spec.get("omit_section") else 3
     # Sheet 1: site plan
     p = doc.new_page(width=W, height=H)
     p.insert_text((30, 34), f"SITE PLAN — {spec['name'].upper()}", fontsize=14)
@@ -121,13 +144,15 @@ def make_plan_pdf(spec: dict) -> bytes:
         p.insert_text(pos, txt, fontsize=8, color=(0, 0, 0.6))
     p.insert_text((650, 120), f"PLOT AREA: {spec['plot']:,} SQ.M", fontsize=9)
     p.insert_text((650, 136), f"OCCUPANCY: {spec['use']}", fontsize=9)
+    if spec.get("ground_use"):
+        p.insert_text((650, 168), f"GROUND FLOOR: {spec['ground_use']}", fontsize=9, color=(0.7, 0, 0))
     if spec.get("hydrant"):
         for x in (140, 600):
             p.draw_circle((x, 110), 5, color=(0.8, 0, 0), fill=(0.8, 0, 0))
         p.insert_text((650, 152), "YARD HYDRANTS (RED) AS SHOWN", fontsize=9)
     if spec.get("scale", True):
         p.insert_text((650, 560), "SCALE 1:200", fontsize=10)
-    p.insert_text((650, 576), "SHEET 1 OF 3", fontsize=8)
+    p.insert_text((650, 576), f"SHEET 1 OF {nsheets}", fontsize=8)
     # Sheet 2: typical floor plan
     p = doc.new_page(width=W, height=H)
     p.insert_text((30, 34), "TYPICAL FLOOR PLAN (1ST TO TOP FLOOR)", fontsize=14)
@@ -156,14 +181,16 @@ def make_plan_pdf(spec: dict) -> bytes:
             y += 12
     if spec.get("scale", True):
         p.insert_text((650, 560), "SCALE 1:100", fontsize=10)
-    p.insert_text((650, 576), "SHEET 2 OF 3", fontsize=8)
+    p.insert_text((650, 576), f"SHEET 2 OF {nsheets}", fontsize=8)
+    if spec.get("omit_section"):
+        return doc.tobytes()
     # Sheet 3: section
     p = doc.new_page(width=W, height=H)
     p.insert_text((30, 34), "SECTION A-A", fontsize=14)
     fh = 380 / max(1, spec['floors'])
     for f in range(spec['floors']):
         p.draw_rect(fitz.Rect(250, 470 - (f + 1) * fh, 600, 470 - f * fh), color=(0, 0, 0))
-        p.insert_text((260, 470 - f * fh - fh / 2), "GROUND FLOOR" if f == 0 else f"FLOOR {f}", fontsize=7)
+        p.insert_text((260, 470 - f * fh - fh / 2), (f"GROUND FLOOR — {spec['ground_use']}" if spec.get("ground_use") else "GROUND FLOOR") if f == 0 else f"FLOOR {f}", fontsize=7)
     if spec.get("basements"):
         p.draw_rect(fitz.Rect(250, 470, 600, 520), color=(0.3, 0.3, 0.3), fill=(0.92, 0.92, 0.92))
         p.insert_text((260, 500), "BASEMENT (PARKING)", fontsize=8)
@@ -189,7 +216,8 @@ NOC_SPECS = [
          riser=True, alarm=True, ext=True, sign=False, lift=True, terrace=10000, ugt=50000, pump=True, hydrant=False, use="RESIDENTIAL A-4"),
     dict(name="Fatorda Business Centre", survey="45/1", village="Fatorda", cat="Office / business building",
          station="MRG", height=18.0, floors=6, basements=1, plot=3100, road=9.0, setback=6.0, stairs=2, stair_w=1.5, travel=28,
-         riser=True, alarm=True, ext=True, sign=True, lift=True, sprinkler=True, terrace=10000, ugt=75000, pump=True, hydrant=True, use="BUSINESS E"),
+         riser=True, alarm=True, ext=True, sign=True, lift=True, sprinkler=True, terrace=10000, ugt=75000, pump=True, hydrant=True, use="BUSINESS E",
+         omit_section=True, ground_use="RESTAURANT & RETAIL SHOPS"),
     dict(name="Verna Agro Foods Unit 2", survey="IDC/Plot L-24", village="Verna Industrial Estate", cat="Factory / industrial establishment",
          station="VRN", height=12.0, floors=2, basements=0, plot=5200, road=12.0, setback=7.5, stairs=2, stair_w=1.5, travel=52,
          riser=False, alarm=True, ext=True, sign=True, hydrant=True, use="INDUSTRIAL G"),
@@ -321,14 +349,57 @@ def seed(db):
                       warranty_until=date(yr + 3, 6, 30))
             db.add(a)
             assets.append(a)
+    db.flush()
+    for vc, lines in KIT.items():
+        for item, q, ess in lines:
+            db.add(KitRequirement(vehicle_category=vc, item_category=item, qty=q, essential=ess))
+    # SME demo pair (critical 1): Vehicle A and Vehicle B at Panaji, kept free of live incidents
+    pnj = [a for a in assets if a.station_id == st["PNJ"].id]
+    demo_a, demo_b = pnj[6], pnj[1]  # Water Tender 2 (A) and Fire Tender (B)
+    demo_a.name, demo_b.name = "Water Tender 2 — Panaji (demo Vehicle A)", "Fire Tender — Panaji (demo Vehicle B)"
     ecount = 0
+    equipment = []
+
+    def item(cat, station_id, loc, parent=None, home=None, status="available", ess=False):
+        nonlocal ecount
+        ecount += 1
+        e = Asset(code=f"GFS-E{ecount:03d}", name=cat, kind="equipment", category=cat, station_id=station_id, location_type=loc,
+                  parent_id=parent.id if parent else None, home_vehicle_id=home.id if home else None, status=status, essential=ess,
+                  serial=f"{cat.split()[0][:3].upper()}-{R.randint(10000, 99999)}", year=R.randint(2016, 2025),
+                  last_service=today - timedelta(days=R.randint(10, 300)), purchase_cost=R.choice([0.4, 0.8, 1.5, 3, 6, 9]) * 1e5)
+        db.add(e)
+        equipment.append(e)
+        return e
+    hq_id = st["HQ"].id
+    for v in assets:
+        for cat, q, ess in KIT.get(v.category, []):
+            for k in range(q):
+                if v is demo_b and cat == "Thermal imaging camera":
+                    continue  # Vehicle B has no thermal camera: shows as a shortage until one is transferred
+                if v is demo_b and cat == "Breathing apparatus set" and k == 1:
+                    item(cat, hq_id, "workshop", home=v, status="maintenance", ess=ess)  # BA set away for repair
+                    continue
+                roll = R.random() if v not in (demo_a, demo_b) else 1
+                if roll < 0.03:
+                    continue  # missing item — appears as a shortage
+                if roll < 0.08:
+                    item(cat, hq_id, "workshop", home=v, status="maintenance", ess=ess)
+                    continue
+                item(cat, v.station_id, "vehicle", parent=v, home=v, ess=ess)
     for code in plan:
-        for eq in R.sample(EQUIPMENT, 6):
-            for _ in range(R.randint(1, 3)):
-                ecount += 1
-                db.add(Asset(code=f"GFS-E{ecount:03d}", name=eq, kind="equipment", category=eq, station_id=st[code].id,
-                             year=R.randint(2014, 2025), status=R.choices(["available", "maintenance"], [92, 8])[0],
-                             last_service=today - timedelta(days=R.randint(10, 400))))
+        for cat in R.sample(EQUIPMENT, R.randint(2, 4)):
+            item(cat, st[code].id, "store")
+    for code in ("PNJ", "VSC", "MRG", "CNC"):
+        item("Inflatable rescue boat", st[code].id, "store")
+    item("Breathing apparatus set", st["PNJ"].id, "store", ess=True)  # spare BA set in Panaji store for the demo
+    db.flush()
+    for e in equipment:
+        for k in range(R.randint(1, 3)):
+            db.add(MaintenanceRecord(asset_id=e.id, day=today - timedelta(days=60 + 150 * k + R.randint(0, 40)), kind="preventive",
+                                     system="test", description=EQUIP_SERVICE.get(e.category, "Periodic check"), cost=R.choice([0, 500, 1500, 4000])))
+        if e.location_type == "workshop":
+            db.add(WorkOrder(asset_id=e.id, source="inspection", title=f"{e.category} failed periodic test — repair at Central Workshop",
+                             notes="Item kept on its own ID; vehicle shows a shortage until it returns."))
     db.flush()
 
     # maintenance history with a latent hazard (age, usage, overdue service) so the PdM model has signal
@@ -421,7 +492,9 @@ def seed(db):
                     ts = datetime.combine(d, datetime.min.time()) + timedelta(minutes=int(R.triangular(0, 1440, 900)))
                     rural = code in FOREST
                     disp = ts + timedelta(seconds=R.randint(40, 180))
-                    arr = disp + timedelta(minutes=max(3, R.gauss(14 if rural else 8, 4)))
+                    ack = disp + timedelta(seconds=R.randint(15, 90))
+                    enr = ack + timedelta(seconds=R.randint(30, 150))
+                    arr = enr + timedelta(minutes=max(2, R.gauss(12 if rural else 6, 3.5)))
                     ctrl = arr + timedelta(minutes=max(5, R.gauss(55 if "Industrial" in itype or "Forest" in itype else 25, 12)))
                     clo = ctrl + timedelta(minutes=R.randint(15, 90))
                     sev = R.choices(["low", "medium", "high", "critical"], [35, 45, 16, 4])[0]
@@ -432,7 +505,7 @@ def seed(db):
                     rows.append(dict(number=f"GFS-{d.year}-{seq:06d}", incident_type=itype, severity=sev, level=lvl, status="closed",
                                      location=f"{R.choice(PLACES[code])}, {s.name}", lat=s.lat + R.gauss(0, 0.02), lon=s.lon + R.gauss(0, 0.02),
                                      station_id=s.id, caller_name=name(), caller_phone=f"9{R.randint(100000000, 999999999)}",
-                                     received_at=ts, dispatched_at=disp, arrived_at=arr, controlled_at=ctrl, closed_at=clo,
+                                     received_at=ts, dispatched_at=disp, acknowledged_at=ack, enroute_at=enr, arrived_at=arr, controlled_at=ctrl, closed_at=clo,
                                      cause=R.choice(CAUSES.get(itype, CAUSES["default"])) if is_fire else None,
                                      casualties=cas, injuries=inj, rescues=R.choice([0, 0, 1, 2]) if not is_fire or sev != "low" else 0,
                                      property_loss=loss, property_saved=round(loss * R.uniform(1, 6)) if loss else 0,
@@ -447,7 +520,10 @@ def seed(db):
             ("MRG", "Residential fire", "medium", 1, "Kitchen fire, 2nd floor flat, Aquem, Margao", "dispatched", 0),
             ("VLP", "Forest fire", "high", 2, "Hill fire spreading near Nagargao, Valpoi", "under_control", 0),
             ("VSC", "Road accident rescue", "medium", 1, "Car overturned, NH-566 near Chicalim", "received", 0)]
-    vassets = {c: [a for a in assets if a.station_id == st[c].id] for c in st}
+    vassets = {c: [a for a in assets if a.station_id == st[c].id and a not in (demo_a, demo_b)] for c in st}
+    refs112 = {"PNJ": "ERSS-GA-2611-004127", "MRG": "ERSS-GA-2611-004133", "VLP": None, "VSC": "ERSS-GA-2611-004139"}
+    video = (Path(__file__).parent / "sample_media" / "panaji_market_fire_clip.mp4")
+    photo = (Path(__file__).parent / "sample_media" / "panaji_market_fire_photo.jpg")
     for code, itype, sev, lvl, loc, status, trapped in live:
         seq += 1
         s = st[code]
@@ -455,8 +531,10 @@ def seed(db):
         inc = Incident(number=f"GFS-{today.year}-{seq:06d}", incident_type=itype, severity=sev, level=lvl, status=status,
                        location=loc, lat=s.lat + R.gauss(0, 0.01), lon=s.lon + R.gauss(0, 0.01), station_id=s.id,
                        caller_name=name(), caller_phone=f"9{R.randint(100000000, 999999999)}", persons_trapped=trapped or None,
-                       received_at=ts, description=loc, created_by="operator.hq",
+                       received_at=ts, description=loc, created_by="operator.hq", ref_112=refs112.get(code), call_language="en",
                        dispatched_at=ts + timedelta(minutes=2) if status != "received" else None,
+                       acknowledged_at=ts + timedelta(minutes=2, seconds=40) if status != "received" else None,
+                       enroute_at=ts + timedelta(minutes=3, seconds=50) if status != "received" else None,
                        arrived_at=ts + timedelta(minutes=10) if status in ("on_scene", "under_control") else None,
                        controlled_at=ts + timedelta(minutes=40) if status == "under_control" else None)
         db.add(inc)
@@ -465,13 +543,29 @@ def seed(db):
         if status != "received":
             for a in vassets[code][:lvl]:
                 a.status = "in_use"
+                d0 = ts + timedelta(minutes=2)
+                onsc = status in ("on_scene", "under_control")
+                ups = [{"status": "sent", "ts": d0.isoformat(), "by": "operator.hq", "channel": "system"},
+                       {"status": "acknowledged", "ts": (d0 + timedelta(seconds=40)).isoformat(), "by": f"Watch room {s.name}", "channel": "app"},
+                       {"status": "en_route", "ts": (d0 + timedelta(minutes=1, seconds=50)).isoformat(), "by": "crew", "channel": "app"}]
+                if onsc:
+                    ups.append({"status": "on_scene", "ts": (ts + timedelta(minutes=10)).isoformat(), "by": "crew", "channel": "radio"})
                 db.add(Deployment(incident_id=inc.id, asset_id=a.id, crew=["Leading Fireman", "Driver Operator", "Fireman x3"],
-                                  dispatched_at=ts + timedelta(minutes=2), acknowledged_at=ts + timedelta(minutes=3)))
+                                  dispatched_at=d0, acknowledged_at=d0 + timedelta(seconds=40), enroute_at=d0 + timedelta(minutes=1, seconds=50),
+                                  onscene_at=ts + timedelta(minutes=10) if onsc else None, updates=ups))
                 db.add(IncidentEvent(incident_id=inc.id, ts=ts + timedelta(minutes=2), kind="dispatch", text=f"{a.code} {a.category} dispatched", by_user="sfo"))
             db.add(IncidentEvent(incident_id=inc.id, ts=ts + timedelta(minutes=3), kind="comm", channel="VHF",
                                  text=f"Zonal Control Room informed; Level {lvl} broadcast to HQ", by_user="system"))
         if status in ("on_scene", "under_control"):
             db.add(IncidentEvent(incident_id=inc.id, ts=ts + timedelta(minutes=10), kind="status", text="Crew on scene; size-up in progress", by_user="crew"))
+        if code == "PNJ" and video.exists():
+            for f, kind, cap, mime in ((video, "video", "Crew helmet-camera clip on arrival (sample footage)", "video/mp4"),
+                                       (photo, "photo", "Shop front at Municipal Market (sample photo)", "image/jpeg")):
+                if f.exists():
+                    data = f.read_bytes()
+                    db.add(Media(incident_id=inc.id, kind=kind, filename=f.name, mime=mime, size=len(data), checksum=sha(data), content=data,
+                                 caption=cap, captured_at=ts + timedelta(minutes=12), uploaded_by="crew.panaji"))
+            db.add(IncidentEvent(incident_id=inc.id, ts=ts + timedelta(minutes=13), kind="media", text="Video and photo uploaded from the field app", by_user="crew.panaji"))
         if code == "PNJ":
             db.add(IncidentEvent(incident_id=inc.id, ts=ts + timedelta(minutes=18), kind="escalation",
                                  text="Escalated to Level II — second appliance requested from Porvorim", by_user="sfo.panaji"))
@@ -500,9 +594,42 @@ def seed(db):
                              due_by=today + timedelta(days=R.randint(4, 12)), source="goa_online")
         db.add(app)
         db.flush()
+        app.original_values = {"establishment_category": app.establishment_category, "height_m": app.height_m, "floors": app.floors,
+                               "basements": app.basements, "mixed_uses": [], "source": "Goa Online (as submitted)"}
         pdf = make_plan_pdf(sp)
         db.add(PlanFile(application_id=app.id, version=1, filename=f"{sp['name'].replace(' ', '_')}_plans_v1.pdf", mime="application/pdf",
-                        size=len(pdf), pages=3, checksum=sha(pdf), content=pdf))
+                        size=len(pdf), pages=len(fitz.open(stream=pdf, filetype="pdf")), checksum=sha(pdf), content=pdf,
+                        channel="goa_online", uploaded_by="Goa Online", note="Plan set as submitted on Goa Online"))
+
+    # ---- crew briefing: verified premises and water points (synthetic; owners to be agreed with DFES)
+    db.flush()
+    for a in db.query(NocApplication).all():
+        db.add(Premises(name=a.building_name, address=a.address, keywords=a.building_name.lower(), station_id=a.station_id, lat=a.lat, lon=a.lon,
+                        entrance="Main gate on the approach road; fire tender turning space at the rear (per submitted site plan)",
+                        access=f"Approach road as per plan; {a.floors} floors, {a.basements or 0} basement(s)",
+                        hazards=["Basement parking — smoke logging risk"] if a.basements else ["None recorded"],
+                        contact="Building manager (number on Goa Online file)", noc_application_id=a.id,
+                        info_owner="Fire Prevention Wing (NOC file)", verified_on=today - timedelta(days=R.randint(5, 60))))
+    for nm, adr, kw, code, ent, acc, hz, own in [
+        ("Panaji Municipal Market", "18th June Road, Panaji", "municipal market|18th june|panaji market", "PNJ",
+         "Gate 2 on 18th June Road (Gate 1 blocked by vendor stalls after 10 am)", "Narrow internal lanes — Water Tender only up to Gate 2; use hose lay inside",
+         ["LPG cylinders in food stalls (about 30)", "Overhead electric wiring in lanes", "Heavy crowd 9 am–1 pm"], "Station Fire Officer, Panaji"),
+        ("Shanti Nagar Housing Society", "Near Aquem church, Margao", "shanti nagar|aquem", "MRG",
+         "Main gate facing Aquem church road; staircase at the left of the lobby", "Lane 4.5 m wide — Fire Tender fits, Water Tender reverses in",
+         ["Elderly residents on upper floors", "Piped gas meters at ground floor"], "Station Fire Officer, Margao"),
+        ("Chicalim petrol pump stretch, NH-566", "NH-566 near Chicalim", "chicalim|nh-566|petrol pump", "VSC",
+         "Service road on the Vasco-bound side", "Divider gap 200 m before the pump", ["Fuel station — no naked flame", "High-speed traffic"], "Station Fire Officer, Vasco")]:
+        s0 = st[code]
+        db.add(Premises(name=nm, address=adr, keywords=kw, station_id=s0.id, lat=s0.lat + 0.002, lon=s0.lon + 0.002, entrance=ent, access=acc,
+                        hazards=hz, contact="Watch room keeps the contact list", info_owner=own, verified_on=today - timedelta(days=R.randint(10, 90))))
+    for code, s0 in st.items():
+        for k, (kind, cap) in enumerate([("hydrant", "Municipal main, 100 mm"), ("hydrant", "Municipal main, 80 mm"), ("static tank", "2,00,000 L"),
+                                         ("well", "Open well, approx. 30,000 L"), ("river/creek", "Draft point, tide dependent")]):
+            if kind == "river/creek" and code not in ("PNJ", "VSC", "MRG", "PRV", "CNC", "BCH"):
+                continue
+            db.add(WaterPoint(name=f"{s0.name} {kind} {k + 1}", kind=kind, station_id=s0.id, lat=s0.lat + R.gauss(0, 0.006), lon=s0.lon + R.gauss(0, 0.006),
+                              capacity=cap, status=R.choices(["working", "working", "working", "not working"], [5, 5, 5, 1])[0],
+                              verified_on=today - timedelta(days=R.randint(15, 200))))
 
     # ---- M2 digitisation
     batches = [("Personnel service books — North Zone", "personnel", "HQ Establishment registers", "1986–2025", 1450, 1450, 12, "signed_off"),
@@ -516,13 +643,21 @@ def seed(db):
     db.flush()
     for i in range(18):
         rt = R.choice(["personnel", "maintenance", "incident", "inspection"])
+        stn = R.choice(ops)
+        yr = R.randint(2005, 2024)
+        dt = f"{yr}-{R.randint(1, 12):02d}-{R.randint(1, 28):02d}"
+        exception = i == 5  # one intentional, labelled exception for the verification walkthrough
         body = f"Synthetic sample record {i + 1} ({rt})".encode()
-        db.add(Document(title=f"{rt.title()} register page {R.randint(1, 400)} — {R.choice(ops).name}", record_type=rt,
-                        station_id=R.choice(ops).id, filename=f"scan_{rt}_{i + 1:03d}.pdf", mime="application/pdf",
-                        size=len(body), checksum=sha(body), content=body, year=R.randint(2005, 2024),
-                        status=R.choice(["extracted", "verified", "verified", "exception"]), created_by="migration",
-                        ocr_text=f"[{rt.upper()} REGISTER] Synthetic OCR text for demo record {i + 1}.",
-                        extracted={"record_type": rt, "fields": {"date": f"{R.randint(2005, 2024)}-0{R.randint(1, 9)}-1{R.randint(0, 9)}"}}))
+        title = f"{rt.title()} register page {R.randint(1, 400)} — {stn.name} — {dt}"
+        scan_stn = R.choice([o for o in ops if o.id != stn.id]) if exception else stn
+        db.add(Document(title=title + (" — INTENTIONAL EXCEPTION (demo)" if exception else ""), record_type=rt,
+                        station_id=stn.id, filename=f"scan_{rt}_{i + 1:03d}.pdf", mime="application/pdf",
+                        size=len(body), checksum=sha(body), content=body, year=yr,
+                        status="exception" if exception else R.choice(["extracted", "verified", "verified"]), created_by="migration",
+                        ocr_text=f"[{rt.upper()} REGISTER] {scan_stn.name} Fire Station · dated {dt} · synthetic OCR text for demo record {i + 1}.",
+                        extracted={"record_type": rt, "fields": {"date": dt, "station": scan_stn.name},
+                                   **({"exception": f"Station written on the scan ({scan_stn.name}) differs from the register it was filed in ({stn.name}). "
+                                                    "Kept on purpose to show how the verifier resolves a mismatch."} if exception else {})}))
 
     # ---- integrations, backups, signals, warnings
     for code, nm, ref, mod, direction, status, msg in [
