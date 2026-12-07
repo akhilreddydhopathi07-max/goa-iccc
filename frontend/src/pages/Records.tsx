@@ -117,7 +117,7 @@ function VerifyModal({ doc, onClose, onDone }: { doc: any; onClose: () => void; 
     setUrl(null)
     if (doc) api.blobUrl(`/records/documents/${doc.id}/file`).then(setUrl)
   }, [doc?.id])
-  useEffect(() => { if (data) setFields(Object.fromEntries(Object.entries(data.extracted?.verified_fields || data.extracted?.fields || {}).map(([k, v]) => [k, String(v ?? '')]))) }, [data])
+  useEffect(() => { if (data) setFields(Object.fromEntries(Object.entries(data.extracted?.verified_fields || data.extracted?.fields || {}).map(([k, v]) => [k, v != null && typeof v === 'object' ? JSON.stringify(v) : String(v ?? '')]))) }, [data])
   const save = async (status: string) => { await api.post(`/records/documents/${doc.id}/verify`, { fields, status }); onDone() }
   return (
     <Modal open={!!doc} onClose={onClose} title={`Verification workbench — ${doc?.title || ''}`} wide>
